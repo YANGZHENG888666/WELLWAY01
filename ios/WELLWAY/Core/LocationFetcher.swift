@@ -5,7 +5,7 @@ import Foundation
 enum PlaceNameService {
     /// "上海市·徐汇区" / "陆家嘴" 之类的地名；失败返回 nil
     static func name(for location: CLLocation) async -> String? {
-        guard let placemark = try? await CLGeocoder().reverseGeocodeLocation(location).first else {
+        guard let placemark = await GeocodingService.firstPlacemark(for: location) else {
             return nil
         }
         // 城市层级优先：限行查询按城市命中，不能先返回「陆家嘴」这类街区名。
@@ -16,6 +16,51 @@ enum PlaceNameService {
         if let locality = placemark.locality, !locality.isEmpty { return locality }
         if let name = placemark.name, !name.isEmpty { return name }
         return placemark.administrativeArea
+    }
+}
+
+/// 系统反向地理编码没有超时：弱网、模拟器或系统服务异常时可能长时间不回调，
+/// 调用方会一直停在加载态。统一加一道超时，到点取消本次反查并返回 nil，
+/// 让上层继续走兜底接口或失败文案。
+enum GeocodingService {
+    static func firstPlacemark(for location: CLLocation, timeout: TimeInterval = 3) async -> CLPlacemark? {
+        await withCheckedContinuation { continuation in
+            let gate = ResumeGate(continuation)
+            gate.start(location)
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
+                gate.cancelAndFinish()
+            }
+        }
+    }
+
+    /// 回调与超时可能同时到达，用锁保证 continuation 只 resume 一次。
+    private final class ResumeGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private let geocoder = CLGeocoder()
+        private var continuation: CheckedContinuation<CLPlacemark?, Never>?
+
+        init(_ continuation: CheckedContinuation<CLPlacemark?, Never>) {
+            self.continuation = continuation
+        }
+
+        func start(_ location: CLLocation) {
+            geocoder.reverseGeocodeLocation(location) { [weak self] placemarks, _ in
+                self?.finish(placemarks?.first)
+            }
+        }
+
+        func cancelAndFinish() {
+            geocoder.cancelGeocode()
+            finish(nil)
+        }
+
+        private func finish(_ placemark: CLPlacemark?) {
+            lock.lock()
+            let pending = continuation
+            continuation = nil
+            lock.unlock()
+            pending?.resume(returning: placemark)
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import CoreLocation
+import Combine
 
 /// 首页车辆卡片的骑行统计(总里程/次数/时长),无数据时隐藏
 struct RideStats {
@@ -80,6 +81,9 @@ struct DesignHomeView: View {
     @State private var showTrafficSheet = false
     @State private var showRecords = false
     @State private var lastUpdated: Date?
+    /// 驱动「x 分钟前更新」重新计时；不用 TimelineView，后者在部分系统版本上
+    /// 不会随 @State 变化重算内容，导致状态文字卡在「更新中」。
+    @State private var statusClock = Date()
     @State private var didAttemptUpdate = false
     @State private var isRefreshingWeather = false
     @State private var weatherRefreshFailed = false
@@ -371,6 +375,9 @@ struct DesignHomeView: View {
             Task { await loadWeather() }
         }
         .task { await loadWeather() }
+        .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { date in
+            statusClock = date
+        }
         .onChange(of: scenePhase) { _, phase in
             // 回前台且数据超过 10 分钟时刷新，避免首页长期显示旧天气/油价
             guard phase == .active,
@@ -441,7 +448,8 @@ struct DesignHomeView: View {
         let simulateFuelFailure = debugArgs.contains("-fuelrefreshfail")
         var weatherRefreshed = false
         var fuelRefreshed = false
-        if let location = await locationFetcher.fetchLocation() {
+        let loc = await locationFetcher.fetchLocation()
+        if let location = loc {
             // 天气与油价互不依赖：并发请求，避免天气超时把油价一起拖住
             async let weatherSnapshot: WeatherSnapshot? = (needsWeather && !simulateWeatherFailure)
                 ? WeatherService.fetchSmart(
@@ -488,7 +496,7 @@ struct DesignHomeView: View {
     // MARK: - Canvas
 
     private func canvas(width: CGFloat, viewportHeight: CGFloat) -> some View {
-        return ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
             Color.white
             header(width: width)
             if garage.vehicles.isEmpty {
@@ -846,11 +854,9 @@ struct DesignHomeView: View {
                                 : Theme.success)
                     )
                     .frame(width: 5, height: 5)
-                TimelineView(.periodic(from: .now, by: 30)) { _ in
-                    Text(updatedText)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textSecondary)
-                }
+                Text(updatedText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSecondary)
                 // 定位被拒时这一行是去系统设置的入口，给个箭头，别让人以为只是状态文字
                 if locationDeniedForWeather {
                     Image(systemName: "chevron.right")
@@ -878,7 +884,7 @@ struct DesignHomeView: View {
         guard let lastUpdated else {
             return didAttemptUpdate ? "待更新" : "更新中"
         }
-        let minutes = Int(Date().timeIntervalSince(lastUpdated) / 60)
+        let minutes = Int(statusClock.timeIntervalSince(lastUpdated) / 60)
         if minutes < 1 { return "刚刚更新" }
         if minutes < 60 { return "\(minutes) 分钟前更新" }
         return "\(minutes / 60) 小时前更新"
@@ -2214,7 +2220,7 @@ extension PlaceNameService {
     /// 当前位置 → 省级行政区(广东省 / 上海市 …)
     /// 系统 CLGeocoder 偶尔在模拟器/弱网下返回空，再用 BigDataCloud 兜底
     static func province(for location: CLLocation) async -> String? {
-        if let place = try? await CLGeocoder().reverseGeocodeLocation(location).first,
+        if let place = await GeocodingService.firstPlacemark(for: location),
            let area = place.administrativeArea,
            !area.isEmpty {
             return area
