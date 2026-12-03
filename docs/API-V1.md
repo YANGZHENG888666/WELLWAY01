@@ -736,12 +736,12 @@ Prefer: return=representation
 - [x] `backend/supabase/migrations/0021_drop_vehicle_plate.sql` 执行(下线车牌:删除 `vehicles.plate`)——**2026-09-17 已在云端执行**
 - [ ] 和风天气 Key 填入 `ios/WELLWAY/Resources/Info.plist`(`QWEATHER_KEY`),并在控制台确认域名白名单
 - [ ] `Info.plist` 定位权限文案已含"用于天气查询、轨迹记录与匿名骑手统计"(已有,复核一遍)
-- [ ] `backend/supabase/migrations/0026_incident_reports.sql` 执行(事故现场记录表 + RLS)——**尚未执行**,本机 `backend/.env` 缺 `SUPABASE_DB_URL` 密码
+- [x] `backend/supabase/migrations/0026_incident_reports.sql` 执行(事故现场记录表 + RLS)——**2026-11-25 已在云端执行**(表 / 3 条策略 / 索引 / 权限均回读确认)
 - [ ] 限行规则逐城市人工核对 `moto_rules.rule_text` 与 `source_url`(内测先覆盖一线/新一线)
 
 #### 怎么执行迁移(两条路,任选)
 
-1. **命令行(推荐,可重复执行)**:`backend/.env` 已配好 `SUPABASE_DB_URL`(Supavisor 连接池,`aws-0-ap-northeast-1`)。
+1. **命令行(推荐,可重复执行)**:`backend/.env` 的 `SUPABASE_DB_URL` 只有占位、缺密码,直连时需自行补全;可用 Postgres.app 的 `psql` 手动拼连接串(`aws-0-ap-northeast-1` 连接池,`sslmode=require`)。
    ```bash
    cd backend && /Applications/Postgres.app/Contents/Versions/18/bin/psql \
      "$(grep '^SUPABASE_DB_URL=' .env | cut -d= -f2-)" \
@@ -750,10 +750,14 @@ Prefer: return=representation
    ```
 2. **网页**:Supabase Dashboard → SQL Editor,整段粘贴 `backend/supabase/migrations/APPLY_0019_0020.sql`(0019+0020 合并包)→ Run。
 
-#### 验收命令(2026-09-17 已跑通)
+#### 验收命令(2026-09-17 首跑,2026-11-25 复跑)
 
 ```bash
 cd backend/scripts
 node --env-file=../.env trip-stats-test.mjs   # 行程/状态机/人数/附近统计/轨迹删除/隐私确认,31 项
 node --env-file=../.env smoke-test.mjs        # 基础链路 + 无 UGC 校验,10 项
+node --env-file=../.env ride-flow-test.mjs    # 骑行闭环 / 统计回写 / 徽章,15 项
+node --env-file=../.env incident-report-test.mjs  # 事故记录 RLS / 约束 / 回执,19 项
 ```
+
+最近一次结果:10 / 31 / 15 / 19 全部通过(0 失败)。

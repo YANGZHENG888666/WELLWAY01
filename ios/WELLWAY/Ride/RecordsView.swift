@@ -68,7 +68,7 @@ struct RecordsView: View {
                     } else {
                         recordsSkeleton
                     }
-                    if ProcessInfo.processInfo.arguments.contains("-recordsbottom") {
+                    if LaunchArguments.all.contains("-recordsbottom") {
                         Color.clear.frame(height: 1).id("records-bottom")
                     }
                 }
@@ -99,7 +99,7 @@ struct RecordsView: View {
                 }
             }
             .task(id: filteredRecords.count) {
-                guard ProcessInfo.processInfo.arguments.contains("-recordsbottom"),
+                guard LaunchArguments.all.contains("-recordsbottom"),
                       !filteredRecords.isEmpty else { return }
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 withAnimation(.easeOut(duration: 0.24)) {
@@ -130,12 +130,12 @@ struct RecordsView: View {
         .toolbar(.hidden, for: .navigationBar)
         .hidesAppTabBar()
         .task {
-            if ProcessInfo.processInfo.arguments.contains("-recordcompleted") {
+            if LaunchArguments.all.contains("-recordcompleted") {
                 filter = "已完成"
             }
             let service = store ?? RecordsStore(client: auth.client, userId: auth.user?.id ?? UUID())
             store = service
-            let arguments = ProcessInfo.processInfo.arguments
+            let arguments = LaunchArguments.all
             if arguments.contains("-recordridingsample") {
                 service.applyRidingSample()
                 showStats = arguments.contains("-recordstats")
@@ -290,7 +290,7 @@ struct RecordsView: View {
                 .foregroundStyle(Theme.textPrimary)
             Spacer(minLength: 8)
             Text("\(filteredRecords.count) 条")
-                .font(.system(size: 12).monospacedDigit())
+                .font(NumericType.display(12))
                 .foregroundStyle(Theme.textSecondary)
         }
         .padding(.horizontal, 2)
@@ -396,7 +396,7 @@ struct RecordsView: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             VStack(spacing: 0) {
-                ForEach(0..<3, id: \.self) { index in
+                ForEach(0..<3, id: \.self) { _ in
                     HStack(spacing: 14) {
                         VStack(alignment: .leading, spacing: 9) {
                             block.frame(width: 138, height: 16).clipShape(Capsule())
@@ -407,18 +407,10 @@ struct RecordsView: View {
                         block.frame(width: 20, height: 20).clipShape(Circle())
                     }
                     .padding(.vertical, 16)
-                    if index < 2 {
-                        Rectangle().fill(Theme.separator).frame(height: 1)
-                    }
                 }
             }
-            .padding(.horizontal, 20)
-            .background(Color.white)
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Theme.separator, lineWidth: 1)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 14)
+            .wellwayBandCard()
         }
         .padding(.top, 4)
     }
@@ -437,15 +429,9 @@ struct RecordsView: View {
                     )
                 }
                 .buttonStyle(RowPressStyle())
-
-                if index < records.count - 1 {
-                    Rectangle()
-                        .fill(Theme.separator)
-                        .frame(height: 1)
-                        .padding(.leading, 56)
-                }
             }
         }
+        .wellwayBandCard()
     }
 
     private func recordRow(_ record: RideRecord, store: RecordsStore, showsDate: Bool) -> some View {
@@ -484,7 +470,7 @@ struct RecordsView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Theme.chevron)
         }
-        .padding(.horizontal, 0)
+        .padding(.horizontal, 14)
         .padding(.vertical, 14)
         .contentShape(Rectangle())
         // 同一天的后续记录没有日期块，读屏逐行滑动时会失去日期；
@@ -506,8 +492,7 @@ struct RecordsView: View {
         return VStack(spacing: 0) {
             if showsDate {
                 Text(parts.day)
-                    .font(.system(size: 16, weight: .semibold))
-                    .monospacedDigit()
+                    .font(NumericType.display(16))
                     .foregroundStyle(Theme.textPrimary)
                 Text(parts.month)
                     .font(.system(size: 11))
@@ -529,8 +514,7 @@ struct RecordsView: View {
     /// 读屏仍走 recordSubtitleSpoken 的完整中文，不受影响。
     private func subtitleText(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 12))
-            .monospacedDigit()
+            .font(NumericType.display(12))
             .foregroundStyle(Theme.textSecondary)
             .lineLimit(1)
     }
@@ -546,7 +530,7 @@ struct RecordsView: View {
         if includesSpeed, record.hasRecordedTrack, let speed = record.avgSpeedKmh, speed > 0 {
             parts.append("均速 \(String(format: "%.1f", speed)) km/h")
         }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: "  ")
     }
 
     /// 读屏用副标题：屏幕上「km / km/h / ·」会被念成字母和停顿，换成中文与逗号。
@@ -635,14 +619,14 @@ private struct RecordTrackFullScreenView: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
+                        .frame(width: 40, height: 40)
                         // ultraThinMaterial 在深色地图上会泛白，白 X 压在浅灰圆上几乎看不见；
                         // 固定半透明黑底 + 细描边，任何底图上都读得清。
                         .background(Color.black.opacity(0.45), in: Circle())
                         .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 1))
                         .contentShape(Circle())
-                    // 视觉圆保持 38pt，外层补足 44pt 命中区；否则深色地图上很难点准。
-                    .frame(width: 44, height: 44)
+                    // 视觉圆保持 40pt，外层补足 48pt 命中区；否则深色地图上很难点准。
+                    .frame(width: 48, height: 48)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(IconPressStyle(pressedOpacity: 0.6))
@@ -763,7 +747,7 @@ final class RecordsStore {
         isLoading = true
         defer { isLoading = false }
         // 调试入口：-recordsempty 直接按空数据渲染「还没有骑行记录」
-        if ProcessInfo.processInfo.arguments.contains("-recordsempty") {
+        if LaunchArguments.all.contains("-recordsempty") {
             records = []
             errorMessage = nil
             return
@@ -862,7 +846,7 @@ final class RecordsStore {
                 userId: userId,
                 routeId: 1,
                 vehicleId: nil,
-                name: ProcessInfo.processInfo.arguments.contains("-longnames")
+                name: LaunchArguments.all.contains("-longnames")
                     ? "大理古城到双廊的环洱海长距离耐力骑行挑战路线"
                     : "洱海环湖骑行",
                 startedAt: "2026-11-05T09:10:00Z",
@@ -897,7 +881,12 @@ final class RecordsStore {
             speed: Double?,
             elevationM: Int
         ) -> RideRecord {
-            RideRecord(
+            let movingS = Int(Double(durationS) * 0.86)
+            let stoppedS = durationS - movingS
+            let congestionS = Int(Double(stoppedS) * 0.6)
+            let hour = calendar.component(.hour, from: started)
+            let isNight = hour >= 18 || hour < 6
+            return RideRecord(
                 id: UUID(),
                 userId: userId,
                 routeId: nil,
@@ -910,7 +899,18 @@ final class RecordsStore {
                 avgSpeedKmh: speed,
                 maxSpeedKmh: speed.map { $0 + 14 },
                 elevationGainM: elevationM,
-                status: "completed"
+                status: "completed",
+                movingS: movingS, stoppedS: stoppedS, restS: stoppedS - congestionS,
+                congestionS: congestionS, stopCount: max(1, distanceM / 1_500),
+                descentM: max(0, elevationM - 6),
+                maxAltitudeM: 1_900 + elevationM,
+                minAltitudeM: 1_900,
+                maxSlopePct: 6.8,
+                nightDistanceM: isNight ? Int(Double(distanceM) * 0.55) : 0,
+                curveCount: max(1, distanceM / 700),
+                uTurnCount: max(1, distanceM / 5_000),
+                hardAccelCount: max(1, distanceM / 4_000),
+                hardBrakeCount: max(1, distanceM / 6_000)
             )
         }
 
@@ -980,7 +980,7 @@ final class RecordsStore {
     func loadCheckins(for rideId: UUID) async {
         guard !isSampleData else { return }
         // 打卡明细为尽力而为的补充数据：失败不应破坏列表主流程，也不覆盖主错误
-        if ProcessInfo.processInfo.arguments.contains("-recorddetailcheckinsfailed") {
+        if LaunchArguments.all.contains("-recorddetailcheckinsfailed") {
             checkinsByRide[rideId] = []
             checkinLoadFailedForRide.insert(rideId)
             return
@@ -1004,8 +1004,8 @@ final class RecordsStore {
     func loadTrack(for rideId: UUID) async {
         guard !isSampleData else { return }
         // 调试预览注入的轨迹不写库，重新拉取会用空结果把它覆盖掉
-        if ProcessInfo.processInfo.arguments.contains("-recordtrackpreview") { return }
-        if ProcessInfo.processInfo.arguments.contains("-recorddetailtrackfailed") {
+        if LaunchArguments.all.contains("-recordtrackpreview") { return }
+        if LaunchArguments.all.contains("-recorddetailtrackfailed") {
             trackByRide[rideId] = []
             trackLoadFailedForRide.insert(rideId)
             return
@@ -1016,14 +1016,28 @@ final class RecordsStore {
             var offset = 0
             let pageSize = 1000
             while true {
-                let page: [RidePoint] = try await client
-                    .from("ride_points")
-                    .select("lat, lng, speed_kmh, recorded_at")
-                    .eq("ride_id", value: rideId)
-                    .order("recorded_at", ascending: true)
-                    .range(from: offset, to: offset + pageSize - 1)
-                    .execute()
-                    .value
+                let page: [RidePoint]
+                do {
+                    page = try await client
+                        .from("ride_points")
+                        .select("lat, lng, speed_kmh, recorded_at, altitude")
+                        .eq("ride_id", value: rideId)
+                        .order("recorded_at", ascending: true)
+                        .range(from: offset, to: offset + pageSize - 1)
+                        .execute()
+                        .value
+                } catch {
+                    // 0027 迁移未执行时 altitude 列不存在：退回旧列，
+                    // 海拔曲线按「无海拔」隐藏，不影响轨迹与配速。
+                    page = try await client
+                        .from("ride_points")
+                        .select("lat, lng, speed_kmh, recorded_at")
+                        .eq("ride_id", value: rideId)
+                        .order("recorded_at", ascending: true)
+                        .range(from: offset, to: offset + pageSize - 1)
+                        .execute()
+                        .value
+                }
                 loaded.append(contentsOf: page)
                 if page.count < pageSize { break }
                 offset += pageSize
@@ -1061,19 +1075,31 @@ final class RecordsStore {
 
     /// 调试用：给详情地图注入一段洱海示例轨迹，不写数据库。
     func applyDebugTrack(for rideId: UUID) {
-        let samples: [(Double, Double)] = [
+        let anchors: [(Double, Double)] = [
             (25.6930, 100.1620), (25.7060, 100.1580), (25.7240, 100.1510),
             (25.7440, 100.1460), (25.7660, 100.1430), (25.7880, 100.1420),
             (25.8100, 100.1450), (25.8320, 100.1520), (25.8520, 100.1610),
             (25.8700, 100.1740), (25.8850, 100.1880), (25.8980, 100.2030),
             (25.9070, 100.2190), (25.9130, 100.2360), (25.9180, 100.2540)
         ]
-        trackByRide[rideId] = samples.enumerated().map { index, point in
-            RidePoint(
-                lat: point.0,
-                lng: point.1,
-                speedKmh: Double(38 + (index % 5) * 4),
-                recordedAt: "2026-11-05T10:\(String(format: "%02d", index)):00Z"
+        // 真实 GPS 每几秒一个点；调试轨迹也要足够密，否则会被 300 米漂移阈值过滤掉。
+        let count = 150
+        let start = ISO8601DateFormatter.wellwayDate(from: "2026-11-05T10:00:00Z") ?? Date()
+        let iso = ISO8601DateFormatter()
+        trackByRide[rideId] = (0..<count).map { index in
+            let progress = Double(index) / Double(count - 1)
+            let position = progress * Double(anchors.count - 1)
+            let segment = min(Int(position), anchors.count - 2)
+            let local = position - Double(segment)
+            let lat = anchors[segment].0 + (anchors[segment + 1].0 - anchors[segment].0) * local
+            let lng = anchors[segment].1 + (anchors[segment + 1].1 - anchors[segment].1) * local
+            var speed = 34 + 7 * sin(progress * .pi * 15) + 4 * sin(progress * .pi * 37 + 0.9)
+            if sin(progress * .pi * 23 + 0.4) > 0.9 { speed -= 22 }
+            return RidePoint(
+                lat: lat,
+                lng: lng,
+                speedKmh: max(6, speed),
+                recordedAt: iso.string(from: start.addingTimeInterval(progress * 1_284))
             )
         }
     }
@@ -1112,7 +1138,12 @@ final class RecordsStore {
                 id: recordId, userId: userId, routeId: routeId, vehicleId: vehicleId,
                 name: nil, startedAt: "2026-11-05T09:10:00Z", endedAt: "2026-11-05T09:31:24Z",
                 distanceM: 8240, durationS: 1284, avgSpeedKmh: 23.1, maxSpeedKmh: 46.8,
-                elevationGainM: 138, status: "completed"
+                elevationGainM: 138, status: "completed",
+                movingS: 1080, stoppedS: 204, restS: 84, congestionS: 120, stopCount: 7,
+                descentM: 132, maxAltitudeM: 1_972, minAltitudeM: 1_931, maxSlopePct: 8.4,
+                nightDistanceM: 0, curveCount: 24, uTurnCount: 2,
+                hardAccelCount: 3, hardBrakeCount: 2,
+                overspeedS: 0, overspeedCount: 0
             )
         ]
         routesById = [routeId: route]
@@ -1137,7 +1168,7 @@ final class RecordsStore {
         applyDebugTrack(for: recordId)
         // 样例详情默认是完整数据；失败态参数只作用于调试入口，
         // 让补充数据失败提示能在无网络、无真实记录时单独复检。
-        let arguments = ProcessInfo.processInfo.arguments
+        let arguments = LaunchArguments.all
         if arguments.contains("-recorddetailcheckinsfailed") {
             checkinsByRide[recordId] = []
             checkinLoadFailedForRide.insert(recordId)
@@ -1202,7 +1233,13 @@ private extension RideRecord {
         .init(
             id: id, userId: userId, routeId: routeId, vehicleId: vehicleId, name: name,
             startedAt: startedAt, endedAt: endedAt, distanceM: distanceM, durationS: durationS,
-            avgSpeedKmh: avgSpeedKmh, maxSpeedKmh: maxSpeedKmh, elevationGainM: elevationGainM, status: status
+            avgSpeedKmh: avgSpeedKmh, maxSpeedKmh: maxSpeedKmh, elevationGainM: elevationGainM, status: status,
+            movingS: movingS, stoppedS: stoppedS, restS: restS, congestionS: congestionS,
+            stopCount: stopCount, descentM: descentM, maxAltitudeM: maxAltitudeM,
+            minAltitudeM: minAltitudeM, maxSlopePct: maxSlopePct,
+            nightDistanceM: nightDistanceM, curveCount: curveCount, uTurnCount: uTurnCount,
+            hardAccelCount: hardAccelCount, hardBrakeCount: hardBrakeCount,
+            overspeedS: overspeedS, overspeedCount: overspeedCount
         )
     }
 }
@@ -1222,7 +1259,11 @@ struct RecordDetailView: View {
     @State private var trackLoaded = false
     @State private var recordLookupFinished = false
     @State private var sharePayload: SharePayload?
+    @State private var isPreparingShare = false
     @State private var showFullScreenTrack = false
+    @State private var rideAnalysis: RideAnalysis?
+    @State private var elevationProfile: [RideElevationPoint] = []
+    @State private var speedProfile: RideSpeedProfile?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1234,6 +1275,20 @@ struct RecordDetailView: View {
                         VStack(alignment: .leading, spacing: 20) {
                             headerBlock(record)
                             statsCard(record)
+                            analysisBands(record)
+                            if !gaugeItems(record).isEmpty {
+                                RideGaugeBand(title: "本次达成", items: gaugeItems(record))
+                            }
+                            if record.hasRecordedTrack {
+                                if let profile = speedProfile, !profile.isEmpty {
+                                    RideSpeedProfileBand(profile: profile)
+                                } else {
+                                    let rideSplits = splits(for: record)
+                                    if rideSplits.count >= 2 {
+                                        RideSplitsBand(splits: rideSplits)
+                                    }
+                                }
+                            }
                             if record.hasRecordedTrack {
                                 trackSection(record)
                             }
@@ -1264,7 +1319,7 @@ struct RecordDetailView: View {
                         .allowsHitTesting(false)
                     }
                     .task(id: recordId) {
-                        guard ProcessInfo.processInfo.arguments.contains("-recorddetailbottom") else { return }
+                        guard LaunchArguments.all.contains("-recorddetailbottom") else { return }
                         try? await Task.sleep(nanoseconds: 650_000_000)
                         withAnimation(.easeOut(duration: 0.24)) {
                             proxy.scrollTo("record-detail-bottom", anchor: .bottom)
@@ -1333,10 +1388,11 @@ struct RecordDetailView: View {
                     // 「未上传有效轨迹」，避免先闪一个 190pt 的加载块再给结论。
                     if record.hasRecordedTrack {
                         await store.loadTrack(for: record.id)
+                        refreshAnalysis(for: record)
                     }
                     trackLoaded = true
                     // 调试(-recordtrackfull)：直接进全屏轨迹，截图时不用点小地图
-                    if ProcessInfo.processInfo.arguments.contains("-recordtrackfull"),
+                    if LaunchArguments.all.contains("-recordtrackfull"),
                        record.hasRecordedTrack {
                         showFullScreenTrack = true
                     }
@@ -1422,7 +1478,7 @@ struct RecordDetailView: View {
     private func headerBlock(_ record: RideRecord) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(store.displayName(for: record).withoutEmoji)
-                .font(.system(size: 22, weight: .bold))
+                .font(.system(size: 20, weight: .bold))
                 .foregroundStyle(Theme.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
@@ -1440,7 +1496,7 @@ struct RecordDetailView: View {
                 }
             }
             if let vehicleName = store.vehicleName(for: record) {
-                Text("本次车辆 · \(vehicleName)")
+                Text("本次车辆 \(vehicleName)")
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.textSecondary)
                     .padding(.top, 2)
@@ -1452,6 +1508,91 @@ struct RecordDetailView: View {
     }
 
     // MARK: - 数据卡
+
+    /// 节奏、海拔、安全三段：新记录直接用云端存好的分析，
+    /// 旧记录从已加载的轨迹点现场补算，算不出来就整段不出现。
+    @ViewBuilder
+    private func analysisBands(_ record: RideRecord) -> some View {
+        if record.hasRecordedTrack, let analysis = rideAnalysis {
+            if analysis.movingS + analysis.stoppedS > 0,
+               analysis.congestionS + analysis.restS > 0 {
+                RideTimeBreakdownBand(
+                    movingS: analysis.movingS,
+                    congestionS: analysis.congestionS,
+                    restS: analysis.restS
+                )
+            }
+            if elevationProfile.count >= 2, analysis.hasAltitude {
+                RideElevationProfileBand(
+                    points: elevationProfile,
+                    ascentM: max(analysis.ascentM, record.elevationGainM),
+                    descentM: analysis.descentM,
+                    maxSlopePct: analysis.maxSlopePct
+                )
+            }
+            let hazardTotal = analysis.curveCount + analysis.uTurnCount
+                + analysis.hardAccelCount + analysis.hardBrakeCount
+            if hazardTotal > 0 || analysis.nightDistanceM >= 100 {
+                RideSafetyBand(
+                    items: [
+                        RideSafetyBand.Item(label: "弯道", value: analysis.curveCount),
+                        RideSafetyBand.Item(label: "U 弯", value: analysis.uTurnCount),
+                        RideSafetyBand.Item(label: "急加速", value: analysis.hardAccelCount),
+                        RideSafetyBand.Item(label: "急刹车", value: analysis.hardBrakeCount)
+                    ],
+                    nightDistanceM: analysis.nightDistanceM
+                )
+            }
+        }
+    }
+
+    private func refreshAnalysis(for record: RideRecord) {
+        let points = store.trackByRide[record.id] ?? []
+        speedProfile = RideSpeedAnalyzer.profile(points: points)
+        elevationProfile = RideAnalyzer.elevationProfile(points: points)
+        if let stored = storedAnalysis(record) {
+            rideAnalysis = stored
+            return
+        }
+        let samples = points.compactMap { point -> RideTrackSample? in
+            guard let date = ISO8601DateFormatter.wellwayDate(from: point.recordedAt) else { return nil }
+            return RideTrackSample(
+                lat: point.lat,
+                lng: point.lng,
+                recordedAt: date,
+                speedKmh: point.speedKmh ?? 0,
+                bearing: nil,
+                altitude: point.altitude
+            )
+        }
+        rideAnalysis = samples.count >= 2
+            ? RideAnalyzer.analyze(samples: samples, durationS: record.durationS)
+            : nil
+    }
+
+    /// 0027 之后的新记录已经存好分析结果，直接还原，不必重算。
+    private func storedAnalysis(_ record: RideRecord) -> RideAnalysis? {
+        guard let moving = record.movingS else { return nil }
+        var analysis = RideAnalysis()
+        analysis.movingS = moving
+        analysis.stoppedS = record.stoppedS ?? 0
+        analysis.restS = record.restS ?? 0
+        analysis.congestionS = record.congestionS ?? 0
+        analysis.stopCount = record.stopCount ?? 0
+        analysis.ascentM = record.elevationGainM
+        analysis.descentM = record.descentM ?? 0
+        analysis.maxAltitudeM = record.maxAltitudeM
+        analysis.minAltitudeM = record.minAltitudeM
+        analysis.maxSlopePct = record.maxSlopePct ?? 0
+        analysis.nightDistanceM = record.nightDistanceM ?? 0
+        analysis.curveCount = record.curveCount ?? 0
+        analysis.uTurnCount = record.uTurnCount ?? 0
+        analysis.hardAccelCount = record.hardAccelCount ?? 0
+        analysis.hardBrakeCount = record.hardBrakeCount ?? 0
+        analysis.overspeedS = record.overspeedS ?? 0
+        analysis.overspeedCount = record.overspeedCount ?? 0
+        return analysis
+    }
 
     private func statsCard(_ record: RideRecord) -> some View {
         Group {
@@ -1467,49 +1608,80 @@ struct RecordDetailView: View {
                         .foregroundStyle(Theme.textSecondary)
                     Spacer(minLength: 8)
                     Text(formatDuration(record.durationS))
-                        .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                        .font(NumericType.display(15))
                         .foregroundStyle(Theme.textPrimary)
                 }
+                .padding(.horizontal, 16)
                 .frame(height: 56)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("时长，\(formatDuration(record.durationS))")
             }
         }
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
+        .wellwayBandCard()
         .motionAppear(delay: 0.12)
     }
 
     private func trackStats(_ record: RideRecord) -> some View {
-        MetricRowLayout {
-            statColumn("里程", value: record.hasRecordedTrack ? String(format: "%.1f", Double(record.distanceM) / 1000) : "—", unit: record.hasRecordedTrack ? "km" : nil)
-            statDivider
-            // 「21 分 24 秒」在四列里会被截成「21 分 24…」，改用运动 App 的紧凑写法
+        let columns = Array(
+            repeating: GridItem(.flexible(minimum: 0, maximum: .infinity), spacing: 12, alignment: .leading),
+            count: 3
+        )
+        return LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
+            statColumn("里程", value: String(format: "%.1f", Double(record.distanceM) / 1000), unit: "km")
+            // 「21 分 24 秒」在窄列里会被截断，改用运动 App 的紧凑写法。
             statColumn("时长", value: compactDuration(record.durationS), unit: nil)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("时长，\(formatDuration(record.durationS))")
-            statDivider
             statColumn("均速", value: avgSpeedText(record), unit: avgSpeedUnit(record))
-            statDivider
+            statColumn(
+                "最高速",
+                value: record.maxSpeedKmh.map { String(format: "%.1f", $0) } ?? "—",
+                unit: (record.maxSpeedKmh ?? 0) > 0 ? "km/h" : nil
+            )
             statColumn(
                 "爬升",
                 value: record.elevationGainM > 0 ? "\(record.elevationGainM)" : "—",
                 unit: record.elevationGainM > 0 ? "m" : nil
             )
         }
-        .frame(height: 72)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 16)
     }
 
-    private var statDivider: some View {
-        Rectangle()
-            .fill(Theme.separator)
-            .frame(width: 1, height: 34)
-            .padding(.horizontal, 12)
-            .metricRowFixed()
+    /// 完成度与打卡用环形图表示；没有路线或打卡数据时不硬凑图表。
+    private func gaugeItems(_ record: RideRecord) -> [RideGaugeItem] {
+        guard record.hasRecordedTrack else { return [] }
+        let route = record.routeId.flatMap { store.routesById[$0] }
+        let routeCheckpoints = store.checkpointsById.values.filter { $0.routeId == record.routeId }
+        let checked = checkedIds(record).count
+        let total = max(routeCheckpoints.count, store.checkinsByRide[record.id]?.count ?? 0)
+        let checkinUnavailable = store.checkinLoadFailedForRide.contains(record.id)
+
+        var items: [RideGaugeItem] = []
+        if let route, route.distanceM > 0, record.distanceM > 0 {
+            let percent = min(max(Int((Double(record.distanceM) / Double(route.distanceM) * 100).rounded()), 1), 100)
+            items.append(RideGaugeItem(
+                progress: Double(percent) / 100,
+                value: "\(percent)%",
+                caption: "路线完成度",
+                detail: String(format: "全长 %.1f km", Double(route.distanceM) / 1_000)
+            ))
+        }
+        if total > 0, !checkinUnavailable {
+            let remaining = max(total - checked, 0)
+            items.append(RideGaugeItem(
+                progress: Double(checked) / Double(total),
+                value: "\(checked)/\(total)",
+                caption: "打卡",
+                detail: remaining == 0 ? "全部完成" : "还差 \(remaining) 个"
+            ))
+        }
+        return items
+    }
+
+    /// 轨迹点加载完成后才能算公里配速；加载中返回空数组，不显示占位卡。
+    private func splits(for record: RideRecord) -> [RideSplit] {
+        RideSplitBuilder.splits(from: store.trackByRide[record.id] ?? [])
     }
 
     /// 四列指标里时长必须单行放得下：21:24 / 1:21:24
@@ -1530,8 +1702,7 @@ struct RecordDetailView: View {
                 .foregroundStyle(Theme.textSecondary)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value)
-                    .font(.system(size: 20, weight: missing ? .regular : .semibold))
-                    .monospacedDigit()
+                    .font(NumericType.display(20, bold: !missing))
                     .foregroundStyle(missing ? Theme.textSecondary : Theme.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -1694,8 +1865,7 @@ struct RecordDetailView: View {
                     .foregroundStyle(Theme.textSecondary)
                 Spacer(minLength: 8)
                 Text(checkinFailed ? "—" : "\(checked.count)/\(total)")
-                    .font(.system(size: 12))
-                    .monospacedDigit()
+                    .font(NumericType.display(12))
                     .foregroundStyle(Theme.textSecondary)
                     // 「0/2」会被念成「零斜杠二」。
                     .accessibilityLabel(checkinFailed ? "打卡进度未知" : "已打卡 \(checked.count) 个，共 \(total) 个")
@@ -1740,9 +1910,6 @@ struct RecordDetailView: View {
                 VStack(spacing: 0) {
                     if routeCheckpoints.isEmpty {
                         ForEach(Array(checkins.enumerated()), id: \.element.id) { index, checkin in
-                            if index > 0 {
-                                Rectangle().fill(Theme.separator).frame(height: 1).padding(.leading, 34)
-                            }
                             checkinRow(
                                 seq: index + 1,
                                 name: (store.checkpointsById[checkin.checkpointId]?.name ?? "打卡点").withoutEmoji,
@@ -1751,14 +1918,12 @@ struct RecordDetailView: View {
                         }
                     } else {
                         ForEach(Array(routeCheckpoints.enumerated()), id: \.element.id) { index, cp in
-                            if index > 0 {
-                                Rectangle().fill(Theme.separator).frame(height: 1).padding(.leading, 34)
-                            }
                             checkinRow(seq: index + 1, name: cp.name.withoutEmoji, done: checked.contains(cp.id))
                         }
                     }
                 }
-                .background(Color.white)
+                .padding(.horizontal, 14)
+                .wellwayBandCard()
             }
         }
         .motionAppear(delay: 0.18)
@@ -1773,8 +1938,7 @@ struct RecordDetailView: View {
             ZStack {
                 Circle().fill(done ? Theme.textPrimary : Theme.lightField)
                 Text("\(seq)")
-                    .font(.system(size: 11, weight: .semibold))
-                    .monospacedDigit()
+                    .font(NumericType.display(11))
                     .foregroundStyle(done ? Color.white : Theme.textSecondary)
             }
             .frame(width: 22, height: 22)
@@ -1809,27 +1973,29 @@ struct RecordDetailView: View {
             }
             .buttonStyle(RowPressStyle())
 
-            Rectangle().fill(Theme.separator).frame(height: 1)
-
             Button {
                 prepareShare(record)
             } label: {
                 HStack(spacing: 8) {
-                    Text("分享记录")
+                    Text(isPreparingShare ? "正在生成分享长图…" : "分享记录")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Theme.textPrimary)
                     Spacer(minLength: 0)
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.chevron)
+                    if isPreparingShare {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Theme.chevron)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 56)
                 .contentShape(Rectangle())
             }
             .buttonStyle(RowPressStyle())
-
-            Rectangle().fill(Theme.separator).frame(height: 1)
+            .disabled(isPreparingShare)
 
             Button {
                 showDelete = true
@@ -1838,9 +2004,8 @@ struct RecordDetailView: View {
             }
             .buttonStyle(RowPressStyle())
         }
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
+        .padding(.horizontal, 16)
+        .wellwayBandCard()
         .motionAppear(delay: 0.24)
     }
 
@@ -1875,13 +2040,22 @@ struct RecordDetailView: View {
         if record.hasRecordedTrack, let avg = record.avgSpeedKmh, avg > 0 {
             parts.append("均速 \(String(format: "%.1f", avg)) km/h")
         }
+        if record.hasRecordedTrack, let maxSpeed = record.maxSpeedKmh, maxSpeed > 0 {
+            parts.append("最高速 \(String(format: "%.1f", maxSpeed)) km/h")
+        }
+        if record.hasRecordedTrack, record.elevationGainM > 0 {
+            parts.append("爬升 \(record.elevationGainM) m")
+        }
         return parts.joined(separator: "，") + "。"
     }
 
     /// 记录详情与骑行总结共用同一张分享卡；轨迹还没拉回来时先等它，
     /// 失败就按「未记录轨迹」分享，不拿打卡点伪造一条路线。
     private func prepareShare(_ record: RideRecord) {
-        Task {
+        guard !isPreparingShare else { return }
+        isPreparingShare = true
+        Task { @MainActor in
+            defer { isPreparingShare = false }
             if record.hasRecordedTrack, (store.trackByRide[record.id]?.count ?? 0) < 2 {
                 await store.loadTrack(for: record.id)
             }
@@ -1903,12 +2077,23 @@ struct RecordDetailView: View {
             if record.hasRecordedTrack, let avg = record.avgSpeedKmh, avg > 0 {
                 metrics.append(("均速", String(format: "%.1f km/h", avg)))
             }
+            if record.hasRecordedTrack, let maxSpeed = record.maxSpeedKmh, maxSpeed > 0 {
+                metrics.append(("最高速", String(format: "%.1f km/h", maxSpeed)))
+            }
             if record.hasRecordedTrack, record.elevationGainM > 0 {
                 metrics.append(("爬升", "\(record.elevationGainM) m"))
             }
 
             var payload: [Any] = [shareText(record)]
-            if let image = RideShareCardRenderer.image(
+            if let image = await RideShareLongCardRenderer.image(
+                routeName: store.displayName(for: record),
+                dateText: formatDate(record.startedAt),
+                endpoints: endpoints,
+                metrics: Array(metrics.prefix(5)),
+                coordinates: coordinates
+            ) {
+                payload.append(image)
+            } else if let image = RideShareCardRenderer.image(
                 routeName: store.displayName(for: record),
                 dateText: formatDate(record.startedAt),
                 endpoints: endpoints,

@@ -169,7 +169,7 @@ final class GarageService {
 
     func loadVehicles(userId: UUID) async {
         // 调试入口：-garageempty 时不请求车辆，用于复检「还没有车辆」首屏
-        if ProcessInfo.processInfo.arguments.contains("-garageempty") {
+        if LaunchArguments.all.contains("-garageempty") {
             vehicles = []
             return
         }
@@ -293,7 +293,7 @@ final class GarageService {
     /// 车辆资料或车辆本身删除后，清掉 Storage 中不再被引用的照片。
     private func removeStoredPhoto(_ path: String?) async {
         guard let path, !path.isEmpty else { return }
-        try? await client.storage.from("vehicle-photos").remove(paths: [path])
+        _ = try? await client.storage.from("vehicle-photos").remove(paths: [path])
     }
 
     /// 提交「添加品牌」请求(写入 feedback 表，管理后台可见；车型库由官方维护)
@@ -488,10 +488,10 @@ final class GarageService {
         }
         var text = model.cleanedName
         if let cc = model.displacementCc {
-            text += " · \(cc)cc"
+            text += " \(cc)cc"
         }
         if let priceMin = model.priceMin {
-            text += " · ¥\(priceMin.formatted())"
+            text += " ¥\(priceMin.formatted())"
         }
         return text
     }

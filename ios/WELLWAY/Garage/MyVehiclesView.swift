@@ -52,24 +52,20 @@ struct MyVehiclesView: View {
                                             actionVehicle = vehicle
                                         } label: {
                                             vehicleRow(garage, vehicle)
+                                                .padding(.horizontal, 14)
                                         }
                                         .buttonStyle(RowPressStyle())
                                         .accessibilityAction { actionVehicle = vehicle }
                                         .motionAppear(delay: 0.10 + Double(index) * Motion.stagger)
-                                        if index < garage.vehicles.count - 1 {
-                                            Rectangle()
-                                                .fill(Theme.separator)
-                                                .frame(height: 1)
-                                                .padding(.leading, 102)
-                                        }
                                     }
                                 }
+                                .wellwayBandCard()
                             }
                         } else {
                             loadingPlaceholder
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 16)
                     .padding(.top, 12)
                     .padding(.bottom, 32)
                 }
@@ -113,9 +109,11 @@ struct MyVehiclesView: View {
                     showAddVehicle = true
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 20, weight: .regular))
+                        .font(.system(size: 21, weight: .medium))
                         .foregroundColor(.black)
-                        .frame(width: 44, height: 44)
+                        // 页面 ignoresSafeArea 后顶部 0–62pt 被状态栏吃掉，
+                        // 48pt 热点实际只剩约 36pt；56×64 让状态栏以下仍留满 44pt。
+                        .frame(width: 56, height: 64)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(IconPressStyle())
@@ -207,18 +205,18 @@ struct MyVehiclesView: View {
             let service = garage ?? GarageService(client: auth.client)
             garage = service
             // 调试：-vehiclesample 注入样例车辆并跳过网络，避免旧登录会话覆盖样例
-            if ProcessInfo.processInfo.arguments.contains("-vehiclesample") {
+            if LaunchArguments.all.contains("-vehiclesample") {
                 service.applyDebugSample()
                 isLoading = false
                 // 调试：-vehicleactions 直接展开第一辆车的操作弹窗，不等目录网络请求
-                if ProcessInfo.processInfo.arguments.contains("-vehicleactions") {
+                if LaunchArguments.all.contains("-vehicleactions") {
                     actionVehicle = service.vehicles.first
                 }
                 // 调试：-vehiclephoto 直接展开第一辆车的照片弹窗
-                if ProcessInfo.processInfo.arguments.contains("-vehiclephoto") {
+                if LaunchArguments.all.contains("-vehiclephoto") {
                     editVehicle = service.vehicles.first
                 }
-                if ProcessInfo.processInfo.arguments.contains("-vehicledeleting") {
+                if LaunchArguments.all.contains("-vehicledeleting") {
                     // 调试入口：-vehicledeleting 停在删除中浮层，复核 12pt 圆角与遮罩
                     isDeletingVehicle = true
                     try? await Task.sleep(for: .seconds(25))
@@ -236,7 +234,7 @@ struct MyVehiclesView: View {
             }
             isLoading = false
             // 调试：-vehiclephoto 直接展开第一辆车的照片弹窗
-            if ProcessInfo.processInfo.arguments.contains("-vehiclephoto") {
+            if LaunchArguments.all.contains("-vehiclephoto") {
                 editVehicle = service.vehicles.first
             }
         }
@@ -257,7 +255,7 @@ struct MyVehiclesView: View {
         guard let garage else { return "这辆车" }
         let base = garage.displayName(for: vehicle)
         if let ordinal = sameModelOrdinal(garage, vehicle) {
-            return "\(base) · 第 \(ordinal) 辆"
+            return "\(base) 第 \(ordinal) 辆"
         }
         return base
     }
@@ -342,16 +340,11 @@ struct MyVehiclesView: View {
                         .clipShape(Capsule())
                 }
                 .padding(.vertical, 10)
+                .padding(.horizontal, 14)
                 .frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
-
-                if index < 3 {
-                    Rectangle()
-                        .fill(Theme.separator)
-                        .frame(height: 1)
-                        .padding(.leading, 102)
-                }
             }
         }
+        .wellwayBandCard()
         .padding(.top, 4)
         .accessibilityHidden(true)
     }
@@ -443,7 +436,7 @@ struct MyVehiclesView: View {
         }
         let candidates = [model, full, "\(brand) \(model)", "\(brand) \(full)"].map(normalize)
         if candidates.contains(normalize(raw)) { return brand }
-        return "\(brand) · \(raw)"
+        return "\(brand) \(raw)"
     }
 
     /// 同一车型有多辆时给出序号，避免完全同名车辆无法区分。
@@ -574,6 +567,8 @@ private struct VehiclePhotoSheet: View {
     @State private var errorText: String?
 
     var body: some View {
+        let hasStoredPhoto = garage.photos[vehicle.id] != nil
+
         VStack(spacing: 0) {
             Capsule()
                 .fill(Color.black.opacity(0.18))
@@ -594,7 +589,7 @@ private struct VehiclePhotoSheet: View {
 
             if photoData == nil {
                 PhotosPicker(selection: $item, matching: .images) {
-                    Text(garage.photos[vehicle.id] == nil ? "从相册选择" : "重新选择")
+                    Text(hasStoredPhoto ? "重新选择" : "从相册选择")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(Color.white)
                         .frame(maxWidth: .infinity)
@@ -668,7 +663,7 @@ private struct VehiclePhotoSheet: View {
         // 调试：-vehiclephotopicked 预置一张图看「重新选择 / 保存」层级；
         // -vehiclephotosaving 同时进入上传中禁用态。
         .onAppear {
-            let args = ProcessInfo.processInfo.arguments
+            let args = LaunchArguments.all
             if args.contains("-vehiclephotopicked") || args.contains("-vehiclephotosaving") {
                 let size = CGSize(width: 600, height: 300)
                 let renderer = UIGraphicsImageRenderer(size: size)

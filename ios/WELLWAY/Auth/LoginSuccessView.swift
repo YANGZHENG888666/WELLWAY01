@@ -13,7 +13,7 @@ struct LoginSuccessView: View {
                 Image("BrandMarkFull")
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 58, height: 58)
+                    .frame(width: 68, height: 65)
                     .accessibilityHidden(true)
                 Text("好路当骑 同行当悉")
                     .font(.system(size: 24, weight: .bold))

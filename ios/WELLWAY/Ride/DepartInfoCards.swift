@@ -45,7 +45,7 @@ struct MotoRuleCard: View {
                     .foregroundStyle(Theme.ink)
                 if let name = displayCity {
                     // 这里查的是"你所在城市"，不是路线所在城市，写清楚避免误读
-                    Text("当前城市 · \(name)")
+                    Text("当前城市 \(name)")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Theme.textSecondary)
                 }
@@ -195,14 +195,47 @@ struct RiderPlanCard: View {
 
 struct DisclaimerFootnote: View {
     let text: String
+    @State private var expanded = false
+
+    private var canCollapse: Bool {
+        text.count > 80
+    }
 
     var body: some View {
-        Text(text)
-            .font(.system(size: 12))
-            .foregroundStyle(Theme.textSecondary)
-            .lineSpacing(3)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 2)
+        Group {
+            if canCollapse {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
+                } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(text)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineSpacing(3)
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(expanded ? nil : 2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Theme.chevron)
+                            .padding(.top, 2)
+                    }
+                    // 折叠时整块只有一行半文字（约 32pt），点起来太窄；
+                    // 补到 44pt 高，展开/收起的落点才算稳定。
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .accessibilityLabel(expanded ? "收起安全与数据说明" : "展开安全与数据说明")
+                }
+                .buttonStyle(IconPressStyle(pressedOpacity: 0.6))
+            } else {
+                Text(text)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineSpacing(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, 2)
     }
 }
 

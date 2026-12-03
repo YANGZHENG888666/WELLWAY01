@@ -37,7 +37,7 @@ struct RouteMapAnimationView: View {
                 Image("BrandMarkLight")
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 96)
+                    .frame(width: 96, height: 91)
                     .opacity(0.72)
             }
         }

@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "smoke": "node --env-file=../.env smoke-test.mjs"
+    "smoke": "node --env-file=../.env smoke-test.mjs",
+    "audit": "node --env-file=../.env schema-audit.mjs",
+    "incident": "node --env-file=../.env incident-report-test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",

@@ -20,6 +20,15 @@ enum Haptics {
     }
 }
 
+/// 仪表盘数字：温度、油价、里程、时速等读数统一走系统字体。
+/// 中文由苹方渲染，数字由系统按同字重匹配，和正文不再有两套字形。
+enum NumericType {
+    static func display(_ size: CGFloat, bold: Bool = true) -> Font {
+        // 回到系统字体：中文即苹方，数字由系统按同字重渲染，阅读更统一。
+        .system(size: size, weight: bold ? .semibold : .regular)
+    }
+}
+
 
 enum Theme {
     static let primary = Color.black
@@ -329,19 +338,25 @@ struct InlineActionButton: View {
     }
 }
 
-/// 设计稿子页头部：返回箭头(中心 28,74) + 左对齐标题 20 Bold(文字起点 x=52,中心 y=74)
+/// 设计稿子页头部：返回箭头(中心 28,74) + 左对齐标题 17 Bold(文字起点 x=48,中心 y=74)
 /// 固定坐标，不依赖 safeAreaInsets,保证所有页面(含 ignoresSafeArea 的空态页)位置完全一致
-/// compact:Tab 根页面使用(容器从安全区顶部开始),标题上移到状态栏正下方(中心 y≈70),头部高度 72
+/// compact:Tab 根页面使用(容器从安全区顶部开始),标题中心也落在 74,头部高度按安全区自适应
 /// 固定底部主按钮栏的统一底：白底铺到屏幕底部 + 顶部发丝线 + 18pt 白→透明渐变。
 /// 渐变让被按钮栏齐边切断的滚动内容读成「滑到栏下」，而不是卡片被裁坏。
 struct WellwayBottomBarModifier: ViewModifier {
+    /// 出发页主按钮上方不需要分隔线：确认条本身就是内容边界，
+    /// 再加一条发丝线会把按钮和页面切成两块。
+    var showsSeparator: Bool = true
+
     func body(content: Content) -> some View {
         content
             .background(
                 Color.white
                     .ignoresSafeArea(edges: .bottom)
                     .overlay(alignment: .top) {
-                        Rectangle().fill(Theme.separator).frame(height: 1)
+                        if showsSeparator {
+                            Rectangle().fill(Theme.separator).frame(height: 1)
+                        }
                     }
             )
             .overlay(alignment: .top) {
@@ -358,7 +373,9 @@ struct WellwayBottomBarModifier: ViewModifier {
 }
 
 extension View {
-    func wellwayBottomBar() -> some View { modifier(WellwayBottomBarModifier()) }
+    func wellwayBottomBar(showsSeparator: Bool = true) -> some View {
+        modifier(WellwayBottomBarModifier(showsSeparator: showsSeparator))
+    }
 }
 
 struct DesignPageHeader: View {
@@ -369,25 +386,37 @@ struct DesignPageHeader: View {
     var compact: Bool = false
     /// 覆盖默认的 dismiss 行为：全屏覆盖层用 onClose 回调关闭时传它
     var onBack: (() -> Void)? = nil
+    /// 页头底色。默认白底；浅灰底的回顾类页面可传入页面底色，避免顶部出现一条白带。
+    var background: Color = .white
     @Environment(\.dismiss) private var dismiss
 
-    /// Tab 根页标题从所在容器顶部起算，小屏(状态栏仅 20pt)会顶到状态栏上，
-    /// 因此按真实安全区兜一个下限：标题中心距屏幕顶部至少 48pt。
-    /// compact 页头里标题中心距容器顶部的距离。
+    /// 所有页面共用的标题绝对中心线：Tab 根页、子页、覆盖层都落在 74pt，
+    /// 避免「路线」比「徽章 / 设置」高 3pt 这类跨页跳动。
+    static let titleCenterY: CGFloat = 74
+    /// compact 页头里标题中心距容器顶部的距离（容器从安全区顶部开始）。
+    /// 用绝对中心线减去真实安全区，保证不同机型、不同状态栏高度下都对齐同一条基线。
     /// 页面若要在标题同一行挂右侧控件（关闭/更多），必须用这个值定位，
     /// 否则控件会落到 48pt 页头的正中，比标题低 12–15pt。
     static var compactTitleCenterY: CGFloat {
         let safeTop = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?
             .keyWindow?.safeAreaInsets.top ?? 20
-        return max(9, 48 - safeTop)
+        return max(12, titleCenterY - safeTop)
     }
     private var compactTitleY: CGFloat { Self.compactTitleCenterY }
-    private var titleY: CGFloat { compact ? compactTitleY : 74 }
+    private var titleY: CGFloat { compact ? compactTitleY : Self.titleCenterY }
     // 标题 frame 240 宽左对齐：文字起点 = titleX-120。
     // 非 compact(子页)文字起点 x=48,更靠近返回键；compact(Tab 根页)文字起点 x=20,
     // 与页面 20pt 内容边距对齐（此前 16pt 会让标题比正文明显左移）。
     private var titleX: CGFloat { compact ? 140 : 168 }
-    private var headerHeight: CGFloat { compact ? max(48, titleY + 24) : 86 }
+    /// 非 compact 子页：标题仍在 y=74，但页头向下多留 20pt。
+    /// 页面 ignoresSafeArea 后 0–62pt 被状态栏吃掉，返回键 56×64 的热点
+    /// 只有落在 62pt 以下才可点；把页头做到 106pt 才能凑满 44pt 可点高度。
+    private var headerHeight: CGFloat { compact ? max(48, titleY + 24) : (showsBack ? 106 : 86) }
+    /// 返回键的视觉中心是 (28, titleY)。页头从屏幕顶开始（页面 ignoresSafeArea），
+    /// 顶部 0–62pt 是状态栏、收不到点击，若热点只铺页头高度，实际可点只剩 24pt。
+    /// 所以热点以箭头为中心做成 56×64：状态栏以下仍有 44pt，且不用挪动箭头视觉位置。
+    private var backCenterY: CGFloat { titleY }
+    private var backIconOffsetY: CGFloat { 0 }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -397,16 +426,18 @@ struct DesignPageHeader: View {
                 } label: {
                     BackChevron()
                         .frame(width: 24, height: 24)
-                        .frame(width: 44, height: 44)
+                        .offset(y: backIconOffsetY)
+                        // 56×64：横向左缘贴齐屏幕(0)，纵向以箭头为中心补足 44pt 可点高度。
+                        .frame(width: 56, height: 64)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(IconPressStyle())
                 .accessibilityLabel("返回")
-                .position(x: 28, y: titleY)
+                .position(x: 28, y: backCenterY)
             }
 
             Text(title)
-                .font(.system(size: 18, weight: .bold))
+                .font(.system(size: 17, weight: .bold))
                 .foregroundColor(Theme.textPrimary)
                 .frame(width: 240, height: 24, alignment: .leading)
                 .position(x: titleX, y: titleY)
@@ -416,7 +447,7 @@ struct DesignPageHeader: View {
         .frame(height: headerHeight, alignment: .topLeading)
         // 固定页头必须有实底：协议页等内容会在下方滚动，
         // 透明页头会让正文从标题和返回箭头上穿过去，形成两层文字重叠。
-        .background(Color.white)
+        .background(background)
     }
 }
 
@@ -432,9 +463,10 @@ struct LoadingPageView: View {
                 dismiss()
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 18, weight: .semibold))
                     .foregroundColor(.black)
-                    .frame(width: 44, height: 44)
+                    // 与 DesignPageHeader 一致：56×64 才能让状态栏以下保留 44pt 可点高度。
+                    .frame(width: 56, height: 64)
                     .contentShape(Rectangle())
             }
             .buttonStyle(IconPressStyle())
@@ -1092,5 +1124,98 @@ struct MetricRowLayout: Layout {
             )
             x += w + spacing
         }
+    }
+}
+
+extension View {
+    /// 浅灰色块分组：用底色而不是横线划分层级，与「我的」「设置」保持一致。
+    func wellwayBandCard(cornerRadius: CGFloat = 16) -> some View {
+        background(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(Theme.bandBackground)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+}
+
+// MARK: - 分页手势
+
+/// 记录横向分页容器当前的内容偏移。
+/// `ScrollTargetBehaviorContext` 只提供预测终点、容器尺寸和速度，没有
+/// 当前 contentOffset；而没有当前位置就无法区分「从第 0 页向前拖 30%」
+/// 和「从第 1 页往回拖 30%」，往回滑会被误判成下一页。
+/// 用一个引用对象存实时偏移，供 `FlickPagingBehavior` 读取。
+final class ScrollPagingTracker {
+    var offset: CGFloat = 0
+}
+
+enum PagingCoordinateSpace {
+    static let name = "wellwayPager"
+}
+
+private struct PagingOffsetPreferenceKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+/// 挂在分页内容背景上，把内容左边缘相对容器的位置换算成 contentOffset。
+struct PagingOffsetReader: View {
+    let tracker: ScrollPagingTracker
+
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear.preference(
+                key: PagingOffsetPreferenceKey.self,
+                value: -proxy.frame(in: .named(PagingCoordinateSpace.name)).minX
+            )
+        }
+        .onPreferenceChange(PagingOffsetPreferenceKey.self) { offset in
+            tracker.offset = offset
+        }
+    }
+}
+
+extension View {
+    /// 标在横向分页 ScrollView 上，供 `PagingOffsetReader` 计算偏移。
+    func pagingCoordinateSpace() -> some View {
+        coordinateSpace(name: PagingCoordinateSpace.name)
+    }
+}
+
+/// 横向卡片分页的翻页判定。
+/// 系统 `.paging` 以「拖过一屏的一半」为准：整屏宽的卡片上，正常的一下轻扫
+/// （通常只有屏宽的 1/4~1/3）会被弹回原页，手感像「划不动」。
+/// 这里把翻页阈值降到 22%，并在松手速度足够快时至少翻一页，
+/// 既保留系统滚动的跟手、方向锁和回弹，又不会让短滑失效。
+struct FlickPagingBehavior: ScrollTargetBehavior {
+    let tracker: ScrollPagingTracker
+    var commitFraction: CGFloat = 0.22
+    var flickVelocity: CGFloat = 260
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        let page = context.containerSize.width
+        guard page > 0 else { return }
+
+        // 以松手时所在的最近停靠页为基准，看向拖拽方向移动了多少。
+        let currentPage = (tracker.offset / page).rounded()
+        let proposedPage = target.rect.minX / page
+        let movement = proposedPage - currentPage
+
+        // 速度只用来判断「是不是一下轻甩」，方向一律以实际位移为准。
+        // 不同系统版本对 velocity 正负号的定义不一致，拿符号判方向会在
+        // 某些机型上把下一页翻成上一页。
+        let isFlick = abs(context.velocity.dx) >= flickVelocity
+        let threshold = isFlick ? 0.02 : commitFraction
+
+        var pageIndex = currentPage
+        if movement >= threshold {
+            pageIndex = currentPage + 1
+        } else if movement <= -threshold {
+            pageIndex = currentPage - 1
+        }
+
+        target.rect.origin.x = max(0, pageIndex) * page
     }
 }

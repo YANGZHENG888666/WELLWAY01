@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import CoreLocation
 import Combine
+import MapKit
 
 /// 首页车辆卡片的骑行统计(总里程/次数/时长),无数据时隐藏
 struct RideStats {
@@ -38,6 +39,53 @@ struct RecentRide: Identifiable {
     }
 }
 
+/// 首页缩略地图的图层。默认黑白：底图退到背景，位置点与片区胶囊才是信息主体。
+/// 标准图层适合看道路与地名，卫星图层适合确认实际地形和建筑。
+private enum NearbyMapLayer: String, CaseIterable, Identifiable {
+    case monochrome
+    case standard
+    case satellite
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .monochrome: return "黑白"
+        case .standard: return "标准"
+        case .satellite: return "卫星"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .monochrome: return "circle.lefthalf.filled"
+        case .standard: return "map"
+        case .satellite: return "globe.asia.australia.fill"
+        }
+    }
+
+    var mapStyle: MapStyle {
+        switch self {
+        case .monochrome:
+            return .standard(
+                elevation: .flat,
+                emphasis: .muted,
+                pointsOfInterest: .excludingAll,
+                showsTraffic: false
+            )
+        case .standard:
+            return .standard(
+                elevation: .flat,
+                emphasis: .automatic,
+                pointsOfInterest: .excludingAll,
+                showsTraffic: false
+            )
+        case .satellite:
+            return .imagery(elevation: .realistic)
+        }
+    }
+}
+
 /// 车库首页 v19(375×812 坐标)
 ///
 /// 版式：标题 → 车辆(左右滑动切换) → 车型/总里程 → 三项统计
@@ -50,6 +98,8 @@ struct DesignHomeView: View {
     let garage: GarageService
     var onAddVehicle: () -> Void
     var onPickDestination: () -> Void
+    /// 点击「附近骑行动态」里的片区：进入该省市的路线合集，而不是任何用户主页。
+    var onOpenNearbyRegion: (_ province: String?, _ city: String?) -> Void = { _, _ in }
     /// 首页下拉刷新：由车库根视图统一重载车辆、统计、最近骑行和推荐路线
     var onRefresh: (() async -> Void)? = nil
     var showsBackButton: Bool = false
@@ -67,27 +117,63 @@ struct DesignHomeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedRoute: Route?
     @State private var vehicleIndex = 0
-    @GestureState private var vehicleDragOffset: CGFloat = 0
+    /// 横向车辆分页的实时偏移，供自定义翻页阈值判断方向
+    @State private var vehiclePagerTracker = ScrollPagingTracker()
     @State private var prevVehicleCount = 0
     @State private var detailVehicle: Vehicle?
-    @State private var weather: WeatherSnapshot?
-    @State private var fuel: FuelQuote?
+    // 调试样本直接进初始状态：本机 CoreSimulator 没有前台窗口时
+    // SwiftUI 首帧后不再重绘，靠 .task 注入的数据截不到图。
+    @State private var weather: WeatherSnapshot? = GaragePreviewData.weather
+    @State private var fuel: FuelQuote? = GaragePreviewData.fuel
     /// 车辆使用的汽油标号：影响首页油价卡展示与柱状图高亮
     @AppStorage("preferredFuelGrade") private var fuelGrade: Int = 95
-    @State private var province: String?
+    @State private var province: String? = GaragePreviewData.isActive ? GaragePreviewData.province : nil
+    @State private var city: String? = GaragePreviewData.isActive ? GaragePreviewData.city : nil
     @State private var locationFetcher = OneShotLocationFetcher()
+    /// 最近一次拿到的当前位置：首页定位信息与「附近骑行动态」地图都以它为中心。
+    /// 只用于画自己的位置，附近骑手的人数仍然只有服务端聚合结果。
+    @State private var currentCoordinate: CLLocationCoordinate2D? = GaragePreviewData.isActive ? GaragePreviewData.coordinate : nil
+    /// 「附近骑行动态」缩略地图的镜头：跟随当前位置，只显示自己周围一小片区域。
+    /// 不随用户手势移动（地图本身禁用交互），避免缩略图被拖到与文案无关的地方。
+    @State private var nearbyCamera: MapCameraPosition = GaragePreviewData.isActive
+        ? .region(MKCoordinateRegion(center: GaragePreviewData.coordinate,
+                                     span: MKCoordinateSpan(latitudeDelta: 0.07, longitudeDelta: 0.07)))
+        : .automatic
+    /// 地图图层是长期偏好，不随页面重建回到默认值。
+    @AppStorage("homeNearbyMapLayer") private var nearbyMapLayerRawValue = NearbyMapLayer.monochrome.rawValue
+    private var nearbyMapLayer: NearbyMapLayer {
+        NearbyMapLayer(rawValue: nearbyMapLayerRawValue) ?? .monochrome
+    }
+    /// 附近骑行动态：只包含片区与聚合人数，不放任何用户信息。
+    @State private var nearby: NearbyActivitySnapshot? = GaragePreviewData.nearby
+    @State private var nearbyLoadFailed = false
+    @State private var nearbyShareEnabled = false
+    @State private var nearbyShareSaving = false
+    @State private var nearbyPrivacyLoaded = false
+    @State private var nearbyNotice: String?
+    @State private var nearbyLastLoaded: Date? = GaragePreviewData.isActive ? Date() : nil
     @State private var showFuelSheet = false
     @State private var showWeatherSheet = false
     @State private var showTrafficSheet = false
     @State private var showRecords = false
-    @State private var lastUpdated: Date?
+    /// 点缩略地图 → 全屏地图（可缩放、可拖动、可切图层）。
+    @State private var showsNearbyMap = false
+    /// 在全屏地图里点了某个片区：等地图收起后再把路由请求交给外层，
+    /// 避免两个 fullScreenCover 同时呈现互相抢占。
+    @State private var pendingNearbyProvince: String?
+    @State private var pendingNearbyCity: String?
+    @State private var pendingNearbyRoute = false
+    @State private var lastUpdated: Date? = GaragePreviewData.isActive ? Date() : nil
     /// 驱动「x 分钟前更新」重新计时；不用 TimelineView，后者在部分系统版本上
     /// 不会随 @State 变化重算内容，导致状态文字卡在「更新中」。
     @State private var statusClock = Date()
-    @State private var didAttemptUpdate = false
+    @State private var didAttemptUpdate = GaragePreviewData.isActive
     @State private var isRefreshingWeather = false
     @State private var weatherRefreshFailed = false
     @State private var fuelRefreshFailed = false
+    /// 内容区实际可用尺寸。GeometryReader 只负责测量，不再包裹整棵内容树，
+    /// 否则闭包会被缓存，天气/油价回来后画布不会重新求值。
+    @State private var viewportSize = UIScreen.main.bounds.size
 
     // MARK: - 数据
 
@@ -126,24 +212,6 @@ struct DesignHomeView: View {
         return index + 1
     }
 
-    /// 里程口径与「我的」账号摘要一致：1 km 以上用 km，不足 1 km 用米。
-    /// 旧实现从 0.05 km 起就取整，会让 0.4 km 的骑行显示成「总里程 0 km」。
-    private var kmParts: (value: String, unit: String) {
-        guard rideStatsLoaded else { return ("\u{2014}", "") }
-        let km = currentStats.totalKm
-        if km >= 1 {
-            return (km >= 100 ? String(format: "%.0f", km) : String(format: "%.1f", km), "km")
-        }
-        let meters = Int((km * 1000).rounded())
-        return meters > 0 ? ("\(meters)", "m") : ("0.0", "km")
-    }
-
-    /// 骑过但没有一条轨迹记录时，总里程是「未记录」而不是真的 0：
-    /// 「0.0 km」和「骑行 5 次」并排会被读成统计算错了。
-    private var kmIsUnknown: Bool {
-        rideStatsLoaded && currentStats.rideCount > 0 && currentStats.totalKm <= 0
-    }
-
     private var durationParts: (value: String, unit: String) {
         guard rideStatsLoaded else { return ("\u{2014}", "") }
         let seconds = max(0, currentStats.totalSeconds)
@@ -154,13 +222,6 @@ struct DesignHomeView: View {
         return (hours < 10 ? String(format: "%.1f", hours) : String(format: "%.0f", hours), "小时")
     }
 
-    /// 视觉上单位用 km/m，读屏要念中文，否则会被读成字母
-    private var kmSpokenText: String {
-        guard !kmParts.unit.isEmpty else { return kmParts.value }
-        let unit = kmParts.unit == "km" ? "公里" : kmParts.unit == "m" ? "米" : kmParts.unit
-        return "\(kmParts.value) \(unit)"
-    }
-
     private var avgSpeedText: String {
         guard rideStatsLoaded else { return "\u{2014}" }
         guard currentStats.totalSeconds > 0, currentStats.totalKm > 0 else { return "—" }
@@ -169,7 +230,15 @@ struct DesignHomeView: View {
     }
 
     private var hasAvgSpeed: Bool {
-        rideStatsLoaded && currentStats.totalSeconds > 0 && currentStats.totalKm > 0
+        rideStatsLoaded
+            && currentStats.totalSeconds >= 600
+            && currentStats.totalKm >= 1
+    }
+
+    /// 骑过车但时长/里程太少时，均速不是「0.1 km/h 的结论」，
+    /// 而是样本不足。不要让一个看起来像故障读数的数字占着结论位。
+    private var avgSpeedIsLowSample: Bool {
+        rideStatsLoaded && currentStats.rideCount > 0 && !hasAvgSpeed
     }
 
     /// 短屏（SE 667pt）首屏只到 483pt：原布局把「上次骑行」整块压在按钮下面，
@@ -188,19 +257,33 @@ struct DesignHomeView: View {
     private var dotsCenterY: CGFloat { isCompactHeight ? 220 : 263 }
     private var metaCenterY: CGFloat { isCompactHeight ? 242 : 285 }
     private var statsCenterY: CGFloat { isCompactHeight ? 288 : 332 }
-    private var departHeaderY: CGFloat { isCompactHeight ? 328 : 372 }
-    private var bandCenterY: CGFloat { isCompactHeight ? 396 : 450 }
-    private var bandHeight: CGFloat { isCompactHeight ? 104 : 116 }
+    private var departHeaderY: CGFloat { isCompactHeight ? 328 : 380 }
+    private var bandCenterY: CGFloat { isCompactHeight ? 398 : 470 }
+    private var bandHeight: CGFloat { isCompactHeight ? 104 : 108 }
+
+    /// 附近骑行动态：骑行条件面板下方的独立板块，高度固定，
+    /// 异步数据回来时只替换内容，不把「上次骑行」顶下去。
+    /// 地图缩略图 + 一行隐私开关；地图是主体，开关保持原来的高度。
+    private var nearbyCardHeight: CGFloat { isCompactHeight ? 190 : 198 }
+    private var nearbySectionHeight: CGFloat { 26 + nearbyCardHeight }
+    private var showsNearbyActivity: Bool { !nearbyLoadFailed }
+    private var nearbyHeaderY: CGFloat {
+        pitCardsTopY + pitCardsHeight + (isCompactHeight ? 22 : 26)
+    }
+    private var nearbyCardTopY: CGFloat { nearbyHeaderY + 24 }
 
     /// 「上次骑行」的纵向落位：只有一行内容（无轨迹）时整体下沉到主按钮上方，
     /// 有统计行时保持原有高度，避免无数据状态在页面底部留出一大片空白。
     private var lastRideLayout: (headerY: CGFloat, rowY: CGFloat, rowHeight: CGFloat) {
-        if let vehicle = currentVehicle,
-           let ride = recentRidesByVehicle[vehicle.id],
-           ride.hasRecordedTrack {
-            return isCompactHeight ? (466, 526, 134) : (540, 629, 134)
+        // 三张卡片取代了原来的 108pt 数据带，纵向多出约 230pt；
+        // 「上次骑行」跟着卡片下沿走，保证任何屏幕都不会和路况卡叠在一起。
+        let boardBottom = showsNearbyActivity
+            ? nearbyCardTopY + nearbyCardHeight
+            : pitCardsTopY + pitCardsHeight
+        if isCompactHeight {
+            return (boardBottom + 20, boardBottom + 46, 50)
         }
-        return isCompactHeight ? (466, 526, 76) : (540, 600, 76)
+        return (boardBottom + 28, boardBottom + 68, 76)
     }
 
     private var weatherStyle: WeatherVisuals.Style {
@@ -237,14 +320,6 @@ struct DesignHomeView: View {
         }
     }
 
-    private var trafficProgress: Double {
-        switch trafficLevel {
-        case 0: return 1.0
-        case 1: return 0.62
-        default: return 0.38
-        }
-    }
-
     private var trafficColor: Color {
         switch trafficLevel {
         case 0: return Color(red: 0x2E / 255, green: 0x9E / 255, blue: 0x6B / 255)
@@ -253,63 +328,91 @@ struct DesignHomeView: View {
         }
     }
 
-    private var fuelPrice: Double? {
-        switch fuelGrade {
+    private func fuelPrice(for grade: Int) -> Double? {
+        switch grade {
         case 92: return fuel?.p92
         case 98: return fuel?.p98
         default: return fuel?.p95
         }
     }
 
+    private var fuelPrice: Double? {
+        fuelPrice(for: fuelGrade)
+    }
+
+    /// 三档油价共用同一刻度，柱高只表达相对高低；没有数据时不用假高度假装有报价。
+    private var fuelPriceRange: (min: Double, max: Double)? {
+        let values = [fuel?.p92, fuel?.p95, fuel?.p98].compactMap { $0 }
+        guard let low = values.min(), let high = values.max(), high > low else { return nil }
+        return (low, high)
+    }
+
     private var fuelPrimary: String {
-        guard let value = fuelPrice else { return "—" }
+        guard let value = fuelPrice else { return "未更新" }
         return String(format: "%.2f", value)
     }
 
     private var fuelLabel: String { "\(fuelGrade)号汽油" }
 
-    /// 当前气温映射到 -5…35℃ 区间，让天气也有直观的圆环进度
-    private var weatherProgress: Double {
-        guard let weather else { return 0 }
-        return min(1, max(0.06, (weather.current.temperature2m + 5) / 40))
+    /// 首页气温曲线：以当前整点为节点，前 4 小时 + 当前 + 后 4 小时，共 9 个点。
+    /// 和风 24h 只有未来数据时退化成未来 8 小时，节点落在最左端。
+    private var weatherCurveData: WeatherCurveData? {
+        let head = Array((weather?.pastHourly ?? []).map(\.temp).suffix(4))
+        let tail = Array((weather?.hourly ?? []).map(\.temp).prefix(9 - head.count))
+        let temps = head + tail
+        guard temps.count >= 2 else { return nil }
+        return WeatherCurveData(temps: temps, currentIndex: head.count)
     }
 
-    /// 与 DesignPageHeader(compact) 共用同一基线；首页 ignoresSafeArea，
-    /// 因此这里直接按真实安全区计算标题中心，避免 iPhone SE 上标题单独偏低。
-    private var tabHeaderCenterY: CGFloat {
-        let safeTop = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?
-            .keyWindow?.safeAreaInsets.top ?? 20
-        return max(48, safeTop + 9)
+    /// 与 DesignPageHeader 共用同一条绝对标题基线；首页 ignoresSafeArea，
+    /// 因此直接用绝对坐标，避免 iPhone SE 上标题单独偏高。
+    private var tabHeaderCenterY: CGFloat { DesignPageHeader.titleCenterY }
+
+    /// 首页定位信息：省 + 市（同城时不重复写「北京市·北京市」）。
+    /// 定位被拒时明确说「定位未开启」，不把未知状态伪装成某个城市。
+    private var currentPlaceText: String {
+        if locationDeniedForWeather { return "定位未开启" }
+        let province = province?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let city = city?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !province.isEmpty else { return "定位中…" }
+        guard !city.isEmpty, city != province, !province.contains(city) else { return province }
+        return "\(province) \(city)"
     }
 
     // MARK: - Body
 
     var body: some View {
-        GeometryReader { geo in
-            ScrollView(showsIndicators: false) {
-                canvas(width: geo.size.width, viewportHeight: geo.size.height)
-                    // 主行动已移到 safeAreaInset:画布只需要撑到最后一屏内容,
-                    // 不再为按钮预留 70pt 的空白,短屏也不会出现「能滚但没有内容」的死滚动
-                    .frame(width: geo.size.width,
-                           // 有轨迹时上次骑行卡更高（629+134），固定 740 会在 SE 上裁掉卡片底部
-                           // 额外留出一整条底部操作栏的高度：短屏首页首屏会把「上次骑行」压在按钮下面，
-                           // 留白保证这段内容始终能滚到按钮上方，而不是被固定栏挡住。
-                           height: max(lastRideLayout.rowY + lastRideLayout.rowHeight + 96,
-                                       geo.size.height),
-                           alignment: .topLeading)
+        ScrollView(showsIndicators: false) {
+            canvas(width: viewportSize.width, viewportHeight: viewportSize.height)
+                // 主行动已移到 safeAreaInset:画布只需要撑到最后一屏内容,
+                // 不再为按钮预留 70pt 的空白,短屏也不会出现「能滚但没有内容」的死滚动
+                .frame(width: viewportSize.width,
+                       // 有轨迹时上次骑行卡更高（629+134），固定 740 会在 SE 上裁掉卡片底部
+                       // 额外留出一整条底部操作栏的高度：短屏首页首屏会把「上次骑行」压在按钮下面，
+                       // 留白保证这段内容始终能滚到按钮上方，而不是被固定栏挡住。
+                       height: max(lastRideLayout.rowY + lastRideLayout.rowHeight + 96,
+                                   viewportSize.height),
+                       alignment: .topLeading)
+        }
+        .background {
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { updateViewport(geo.size) }
+                    .onChange(of: geo.size) { _, size in updateViewport(size) }
             }
-            .refreshable {
-                if let onRefresh { await onRefresh() }
-                await loadWeather(force: true)
-            }
-            .background(Color.white)
-            // 主行动钉在 Tab 栏之上:短屏(SE)也始终可见,不用滚到底才能出发
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if garage.vehicles.isEmpty {
-                    emptyCtaBar
-                } else {
-                    ctaBar
-                }
+        }
+        .refreshable {
+            if let onRefresh { await onRefresh() }
+            await loadWeather(force: true)
+            await loadNearbyActivity(force: true)
+        }
+        .background(Color.white)
+        // 主行动钉在 Tab 栏之上:短屏(SE)也始终可见,不用滚到底才能出发
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if garage.vehicles.isEmpty {
+                emptyCtaBar
+            } else {
+                ctaBar
             }
         }
         .ignoresSafeArea(edges: .top)
@@ -343,17 +446,43 @@ struct DesignHomeView: View {
             )
         }
         .sheet(isPresented: $showFuelSheet) {
-            FuelPriceSheet(quote: ProcessInfo.processInfo.arguments.contains("-fuelerror") ? nil : fuel, selectedGrade: $fuelGrade) {
+            FuelPriceSheet(quote: LaunchArguments.all.contains("-fuelerror") ? nil : fuel, selectedGrade: $fuelGrade) {
                 await loadWeather(force: true)
             }
         }
         .sheet(isPresented: $showWeatherSheet) {
-            WeatherDetailSheet(weather: ProcessInfo.processInfo.arguments.contains("-weathererror") ? nil : weather, placeName: province) {
+            WeatherDetailSheet(
+                weather: LaunchArguments.all.contains("-weathererror") ? nil : weather,
+                placeName: province,
+                coordinate: currentCoordinate
+            ) {
                 await loadWeather(force: true)
             }
         }
         .sheet(isPresented: $showTrafficSheet) {
             TrafficEstimateSheet(level: trafficLevel, status: trafficText, color: trafficColor)
+        }
+        .fullScreenCover(isPresented: $showsNearbyMap, onDismiss: {
+            guard pendingNearbyRoute else { return }
+            pendingNearbyRoute = false
+            let targetProvince = pendingNearbyProvince
+            let targetCity = pendingNearbyCity
+            pendingNearbyProvince = nil
+            pendingNearbyCity = nil
+            onOpenNearbyRegion(targetProvince, targetCity)
+        }) {
+            NearbyActivityMapScreen(
+                regions: nearby?.regions ?? [],
+                coordinate: currentCoordinate,
+                placeText: currentPlaceText,
+                layerRawValue: $nearbyMapLayerRawValue,
+                onOpenRegion: { region in
+                    pendingNearbyProvince = region.province
+                    pendingNearbyCity = region.city
+                    pendingNearbyRoute = true
+                    showsNearbyMap = false
+                }
+            )
         }
         .onChange(of: garage.vehicles.count) { _, newCount in
             guard prevVehicleCount > 0 else {
@@ -374,19 +503,32 @@ struct DesignHomeView: View {
             guard !isEmpty else { return }
             Task { await loadWeather() }
         }
-        .task { await loadWeather() }
+        .task {
+            async let privacy: Void = loadNearbyPrivacy()
+            await loadWeather()
+            await loadNearbyActivity()
+            await privacy
+        }
         .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { date in
             statusClock = date
+            if Date().timeIntervalSince(nearbyLastLoaded ?? .distantPast) > 60 {
+                Task { await loadNearbyActivity() }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .nearbyActivityRefreshRequested)) { _ in
+            Task { await loadNearbyActivity(force: true) }
         }
         .onChange(of: scenePhase) { _, phase in
             // 回前台且数据超过 10 分钟时刷新，避免首页长期显示旧天气/油价
-            guard phase == .active,
-                  Date().timeIntervalSince(lastUpdated ?? .distantPast) > 600 else { return }
-            Task { await loadWeather(force: true) }
+            guard phase == .active else { return }
+            if Date().timeIntervalSince(lastUpdated ?? .distantPast) > 600 {
+                Task { await loadWeather(force: true) }
+            }
+            Task { await loadNearbyActivity(force: true) }
         }
         .task {
             // 调试：直接展开对应弹窗，便于逐屏视觉复检
-            let args = ProcessInfo.processInfo.arguments
+            let args = LaunchArguments.all
             guard args.contains("-vehicledetail") || args.contains("-fuel")
                     || args.contains("-weathersheet") || args.contains("-trafficsheet") else { return }
             try? await Task.sleep(nanoseconds: 4_500_000_000)
@@ -428,9 +570,25 @@ struct DesignHomeView: View {
         garage.clearLastAddedFlag()
     }
 
+    private func updateViewport(_ size: CGSize) {
+        guard size.width > 0, size.height > 0, size != viewportSize else { return }
+        viewportSize = size
+    }
+
     /// 当前位置天气(和风优先，失败回退 Open-Meteo) + 本省油价
     private func loadWeather(force: Bool = false) async {
         didAttemptUpdate = true
+        // 调试入口(-garagesample)：刷新时也保持本地样本，避免截图复检
+        // 被真实网络状态带偏；正常启动不走这条分支。
+        if GaragePreviewData.isActive {
+            fuel = fuel ?? GaragePreviewData.fuel
+            weather = weather ?? GaragePreviewData.weather
+            province = province ?? GaragePreviewData.province
+            city = city ?? GaragePreviewData.city
+            nearby = nearby ?? GaragePreviewData.nearby
+            lastUpdated = Date()
+            return
+        }
         // 新用户空车库不弹系统定位授权，等有车后再请求
         if CLLocationManager().authorizationStatus == .notDetermined, garage.vehicles.isEmpty {
             return
@@ -443,13 +601,18 @@ struct DesignHomeView: View {
         isRefreshingWeather = true
         defer { isRefreshingWeather = false }
 
-        let debugArgs = ProcessInfo.processInfo.arguments
+        let debugArgs = LaunchArguments.all
         let simulateWeatherFailure = debugArgs.contains("-weatherrefreshfail")
         let simulateFuelFailure = debugArgs.contains("-fuelrefreshfail")
         var weatherRefreshed = false
         var fuelRefreshed = false
         let loc = await locationFetcher.fetchLocation()
         if let location = loc {
+            currentCoordinate = location.coordinate
+            nearbyCamera = .region(MKCoordinateRegion(
+                center: location.coordinate,
+                span: MKCoordinateSpan(latitudeDelta: 0.07, longitudeDelta: 0.07)
+            ))
             // 天气与油价互不依赖：并发请求，避免天气超时把油价一起拖住
             async let weatherSnapshot: WeatherSnapshot? = (needsWeather && !simulateWeatherFailure)
                 ? WeatherService.fetchSmart(
@@ -457,8 +620,10 @@ struct DesignHomeView: View {
                     lng: location.coordinate.longitude
                 )
                 : nil
-            if province == nil {
-                province = await PlaceNameService.province(for: location)
+            if province == nil || city == nil {
+                let place = await PlaceNameService.provinceCity(for: location)
+                if province == nil { province = place.province }
+                if city == nil { city = place.city }
             }
             if needsFuel {
                 if !simulateFuelFailure,
@@ -491,12 +656,54 @@ struct DesignHomeView: View {
         if weatherRefreshed || fuelRefreshed {
             lastUpdated = Date()
         }
+        await loadNearbyActivity()
+    }
+
+    /// 只拉聚合人数；失败时整块隐藏，避免把网络错误伪装成「附近没人」。
+    private func loadNearbyActivity(force: Bool = false) async {
+        if GaragePreviewData.isActive {
+            nearby = nearby ?? GaragePreviewData.nearby
+            nearbyLastLoaded = Date()
+            return
+        }
+        if !force, let nearbyLastLoaded,
+           Date().timeIntervalSince(nearbyLastLoaded) < 55 {
+            return
+        }
+
+        // 没有定位时不查询全国聚合数据：这块叫「附近」，不能退化成全国榜。
+        guard province != nil || city != nil else {
+            nearby = NearbyActivitySnapshot(regions: [], freshSeconds: 120)
+            nearbyLoadFailed = false
+            return
+        }
+
+        guard let snapshot = await TripService.nearbyActivity(
+            auth.client,
+            province: province,
+            city: city
+        ) else {
+            nearby = nil
+            nearbyLoadFailed = true
+            return
+        }
+        nearby = snapshot
+        nearbyLoadFailed = false
+        nearbyLastLoaded = Date()
+    }
+
+    private func loadNearbyPrivacy() async {
+        guard !GaragePreviewData.isActive, !nearbyPrivacyLoaded else { return }
+        nearbyPrivacyLoaded = true
+        if let enabled = await auth.loadNearbyShareEnabled() {
+            nearbyShareEnabled = enabled
+        }
     }
 
     // MARK: - Canvas
 
     private func canvas(width: CGFloat, viewportHeight: CGFloat) -> some View {
-        ZStack(alignment: .topLeading) {
+        return ZStack(alignment: .topLeading) {
             Color.white
             header(width: width)
             if garage.vehicles.isEmpty {
@@ -523,14 +730,14 @@ struct DesignHomeView: View {
             if !garage.vehicles.isEmpty {
                 Button(action: onAddVehicle) {
                     Image(systemName: "plus")
-                        .font(.system(size: 20, weight: .regular))
+                        .font(.system(size: 21, weight: .medium))
                         .foregroundStyle(Theme.textPrimary)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 48, height: 48)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(IconPressStyle())
                 .accessibilityLabel("添加车辆")
-                .position(x: width - 28, y: tabHeaderCenterY)
+                .position(x: width - 30, y: tabHeaderCenterY)
             }
         }
     }
@@ -595,51 +802,74 @@ struct DesignHomeView: View {
 
     // MARK: - 车辆
 
+    /// 分页位置与当前车辆双向同步：左右滑动写回 vehicleIndex，
+    /// 点圆点、旁白调节或新增车辆后跳转时，也会滚到对应车辆。
+    private var vehiclePagerSelection: Binding<Int?> {
+        Binding(
+            get: {
+                guard !garage.vehicles.isEmpty else { return nil }
+                return min(max(vehicleIndex, 0), garage.vehicles.count - 1)
+            },
+            set: { newValue in
+                guard let newValue, newValue != vehicleIndex,
+                      garage.vehicles.indices.contains(newValue) else { return }
+                vehicleIndex = newValue
+            }
+        )
+    }
+
     @ViewBuilder
     private func vehicleLayer(width: CGFloat) -> some View {
-        ZStack {
-            if let vehicle = currentVehicle {
-                bikeImage(for: vehicle)
-                    .id(vehicle.id)
-                    .transition(.opacity)
+        // 车辆图用系统横向 ScrollView 分页，而不是自己挂 DragGesture：
+        // 这个页面外层是纵向 ScrollView，自定义拖动会在手势竞技场里
+        // 被系统滚动抢走，表现为「偶尔能动、多数时候很涩」。
+        // 也不要用 TabView(.page)：它底层的 UIPageViewController 会连同上下
+        // 拖拽一起接管，车库页纵向滚动会发涩。横向 ScrollView 让系统做
+        // 方向锁、跟手位移和分页回弹，纵向仍然归外层滚动。
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 0) {
+                ForEach(garage.vehicles.indices, id: \.self) { index in
+                    bikeImage(for: garage.vehicles[index])
+                        .containerRelativeFrame(.horizontal)
+                        .frame(height: bikeLayerHeight)
+                        .id(index)
+                }
             }
+            .scrollTargetLayout()
+            .background(PagingOffsetReader(tracker: vehiclePagerTracker))
         }
+        .scrollTargetBehavior(FlickPagingBehavior(tracker: vehiclePagerTracker))
+        .pagingCoordinateSpace()
+        .scrollPosition(id: vehiclePagerSelection)
+        .scrollIndicators(.hidden)
         .frame(width: width, height: bikeLayerHeight)
-        .contentShape(Rectangle())
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 18)
-                .updating($vehicleDragOffset) { value, state, _ in
-                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                    state = value.translation.width
-                }
-                .onEnded { value in
-                    let dx = value.translation.width
-                    let dy = value.translation.height
-                    guard abs(dx) > abs(dy) * 1.2, abs(dx) > 42 else { return }
-                    let next = min(max(vehicleIndex + (dx < 0 ? 1 : -1), 0), garage.vehicles.count - 1)
-                    guard next != vehicleIndex else { return }
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) {
-                        vehicleIndex = next
-                    }
-                }
-        )
-        .offset(x: vehicleDragOffset * 0.06)
-        .animation(.easeOut(duration: 0.18), value: vehicleIndex)
         .position(x: width / 2, y: bikeCenterY)
 
 
         vehicleMetaRow(width: width)
         statsRow(width: width)
-        sectionHeader("本次出发", width: width) { liveBadge }
+        departSectionHeader(width: width)
             .position(x: width / 2, y: departHeaderY)
         departureBand(width: width)
+        if showsNearbyActivity {
+            sectionHeader("附近骑行动态", width: width) {
+                Text("仅骑行中，匿名聚合")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .position(x: width / 2, y: nearbyHeaderY)
+            nearbyActivityBoard(width: width)
+                .position(x: width / 2, y: nearbyCardTopY + nearbyCardHeight / 2)
+        }
         if isCompactHeight {
             // 短屏没有第二屏的预算：标题 + 64pt 记录行会被底部主按钮整条压住，
             // 只剩「上次骑行」四个字悬在按钮上沿，看起来像数据丢了。
             // 短屏改成一行摘要，完整落在本次出发带与主按钮之间。
             compactLastRideRow(width: width)
         } else {
-            sectionHeader("上次骑行", width: width) { recordsLink }
+            // 整行记录已经可点，右侧再放「查看记录」会多一条竞争性的文字；
+            // 只保留标题，视觉重量交给下面那条记录本身。
+            sectionHeader("上次骑行", width: width) { EmptyView() }
                 .position(x: width / 2, y: lastRideLayout.headerY)
             lastRideRow(width: width)
         }
@@ -702,10 +932,10 @@ struct DesignHomeView: View {
     }
 
     private func vehicleMetaRow(width: CGFloat) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
             HStack(spacing: 6) {
                 Text(displayName)
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.system(size: 15, weight: .bold))
                     .kerning(0.1)
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
@@ -725,38 +955,25 @@ struct DesignHomeView: View {
                 }
             }
 
-            Spacer(minLength: 8)
-
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("总里程")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.textSecondary)
-                Text(kmIsUnknown ? "未记录" : kmParts.value)
-                    .font(.system(size: 13, weight: kmIsUnknown ? .medium : .semibold).monospacedDigit())
-                    .foregroundStyle(kmIsUnknown ? Theme.textSecondary : Theme.textPrimary)
-                if !kmParts.unit.isEmpty && !kmIsUnknown {
-                    Text(kmParts.unit)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Theme.textSecondary)
-                }
-            }
+            Spacer(minLength: 0)
         }
-        .frame(width: width - 40, height: 26)
+        .frame(width: width - 40, height: 38)
         .position(x: width / 2, y: metaCenterY)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(displayName)\(sameModelOrdinal.map { "，第 \($0) 辆" } ?? "")，总里程\(kmIsUnknown ? "未记录" : " \(kmSpokenText)")")
+        .accessibilityLabel("\(displayName)\(sameModelOrdinal.map { "，第 \($0) 辆" } ?? "")")
     }
 
     private func statsRow(width: CGFloat) -> some View {
         HStack(spacing: 0) {
             let countText = rideStatsLoaded ? String(currentStats.rideCount) : "\u{2014}"
             statColumn(value: countText, unit: "", label: "骑行次数")
-            dividerV
             statColumn(value: durationParts.value, unit: durationParts.unit, label: "累计时长")
-            if hasAvgSpeed {
-                dividerV
-                statColumn(value: avgSpeedText, unit: "km/h", label: "均速")
-            }
+            statColumn(
+                value: hasAvgSpeed ? avgSpeedText : (avgSpeedIsLowSample ? "样本不足" : "\u{2014}"),
+                unit: hasAvgSpeed ? "km/h" : "",
+                label: "均速",
+                informational: !hasAvgSpeed
+            )
         }
         .frame(width: width - 40, height: 52)
         .position(x: width / 2, y: statsCenterY)
@@ -775,17 +992,19 @@ struct DesignHomeView: View {
         }
         if hasAvgSpeed {
             parts.append("平均时速 \(avgSpeedText) 公里每小时")
+        } else if avgSpeedIsLowSample {
+            parts.append("均速样本不足")
         }
         return parts.joined(separator: "，")
     }
 
-    private func statColumn(value: String, unit: String, label: String) -> some View {
+    private func statColumn(value: String, unit: String, label: String, informational: Bool = false) -> some View {
         // 暂无数据用灰色小号占位，避免一条粗黑破折号盖过真实数值的层级
-        let missing = (value == "\u{2014}")
+        let missing = (value == "\u{2014}") || informational
         return VStack(spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text(value)
-                    .font(.system(size: missing ? 15 : 17, weight: missing ? .regular : .bold).monospacedDigit())
+                    .font(NumericType.display(missing ? 15 : 17, bold: !missing))
                     .foregroundStyle(missing ? Theme.textSecondary : Theme.textPrimary)
                 if !unit.isEmpty {
                     Text(unit)
@@ -800,12 +1019,6 @@ struct DesignHomeView: View {
                 .foregroundStyle(Theme.textSecondary)
         }
         .frame(maxWidth: .infinity)
-    }
-
-    private var dividerV: some View {
-        Rectangle()
-            .fill(Theme.hairline)
-            .frame(width: 1, height: 34)
     }
 
     // MARK: - 版块标题
@@ -826,6 +1039,20 @@ struct DesignHomeView: View {
         .frame(width: width - 40, height: 44)
     }
 
+    /// 「本次出发」标题 + 更新时间。定位信息交给下方的附近动态地图，这里不再重复。
+    private func departSectionHeader(width: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            Text("本次出发")
+                .font(.system(size: 13, weight: .semibold))
+                .kerning(0.2)
+                .foregroundStyle(Theme.textPrimary)
+
+            Spacer(minLength: 0)
+            liveBadge
+        }
+        .frame(width: width - 40, height: 44)
+    }
+
     /// 定位被拒时汽油/天气永远拿不到：这时点状态行应该去系统设置，而不是再刷一次注定失败的请求
     private var locationDeniedForWeather: Bool {
         let status = CLLocationManager().authorizationStatus
@@ -833,7 +1060,7 @@ struct DesignHomeView: View {
     }
 
     private var liveBadge: some View {
-        Button {
+        return Button {
             // 状态本身就是刷新入口：失败时可直接重试，而不只是打开详情。
             if locationDeniedForWeather {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -890,56 +1117,239 @@ struct DesignHomeView: View {
         return "\(minutes / 60) 小时前更新"
     }
 
-    private var recordsLink: some View {
-        Button { showRecords = true } label: {
-            HStack(spacing: 1) {
-                Text("查看记录")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.textSecondary)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Theme.textTertiary)
-            }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(IconPressStyle(pressedOpacity: 0.5))
-        .accessibilityLabel("查看骑行记录")
-    }
-
     // MARK: - 本次出发
 
+    /// 天气 / 油价 / 路况三张卡改成同一行的小卡：每张只保留一个主数字或状态，
+    /// 纵向从 330pt 收到 90pt，把首屏空间让给下面的「附近骑行动态」地图。
+    private var pitCardSpacing: CGFloat { 10 }
+    private var pitCardsTopY: CGFloat { departHeaderY + (isCompactHeight ? 28 : 32) }
+    private var pitCardsHeight: CGFloat { isCompactHeight ? 84 : 90 }
+    private var pitCardsCenterY: CGFloat { pitCardsTopY + pitCardsHeight / 2 }
+
     private func departureBand(width: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            fuelTile
-            dividerV.frame(height: 58)
-            metricTile(
-                value: temperatureText,
-                unit: nil,
-                // 三列说明词必须是同一类名词（今日油价 / 天气 / 路况预估）；
-                // 之前这里直接写「阴」，读者会把它当成第三个指标的名字，而不是天气状态。
-                label: weather == nil ? "天气" : "天气 · \(weatherStyle.text)",
-                // 视觉标签用「天气 · 多云」保持三列说明词同构；
-                // 读屏不该把状态念两遍，改用只含名词的短名。
-                accessibilityName: "天气",
-                action: { showWeatherSheet = true },
-                accessibilityDetail: weatherAccessibilityDetail
-            ) {
-                weatherGauge
-            }
-            dividerV.frame(height: 58)
-            metricTile(value: trafficText, unit: nil, label: "路况预估", action: { showTrafficSheet = true }) {
-                trafficGauge
-            }
+        let cardWidth = (width - 40 - pitCardSpacing * 2) / 3
+        return HStack(spacing: pitCardSpacing) {
+            weatherCard.frame(width: cardWidth)
+            fuelCard.frame(width: cardWidth)
+            trafficCard.frame(width: cardWidth)
         }
-        // 与上方统计行共用 20pt 边距，两排三列的竖向分隔线才对得上
         .padding(.horizontal, 20)
-        // 底部 24pt 让位：底部按钮栏顶部有 18pt 白色渐隐，说明文字落在渐变里
-        // 会被洗成浅灰，看起来像被裁掉一半。
-        .padding(.bottom, 24)
-        .frame(width: width, height: bandHeight)
-        .background(Theme.bandBackground)
-        .position(x: width / 2, y: bandCenterY)
+        .frame(width: width, height: pitCardsHeight)
+        .position(x: width / 2, y: pitCardsCenterY)
+    }
+
+    private var pitCardShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+    }
+
+    private func pitCardBackground(_ colors: [Color]) -> some View {
+        pitCardShape
+            .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay(pitCardShape.strokeBorder(Color.white.opacity(0.85), lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.035), radius: 8, x: 0, y: 3)
+    }
+
+    // MARK: 天气卡
+
+    private var weatherCardTitle: String {
+        weather?.placeText ?? weatherStyle.text
+    }
+
+    /// 横排小卡只放得下一行辅助文字：天气状态 + 体感温度。
+    /// 风向、湿度留到详情页，首页不为了塞满卡片而换行截断。
+    private var weatherCardDetail: String {
+        guard let weather else { return "待更新" }
+        return "\(weatherCardTitle) 体感\(Int(weather.current.apparentTemperature.rounded()))°"
+    }
+
+    private var weatherCardAccessibilityLabel: String {
+        guard let weather else { return "天气，未更新" }
+        var parts = [
+            "天气",
+            "\(Int(weather.current.temperature2m.rounded()))度",
+            weatherCardTitle,
+            "体感 \(Int(weather.current.apparentTemperature.rounded()))度"
+        ]
+        if let warning = activeWeatherWarning {
+            parts.append("气象预警，\(warning.title)")
+        }
+        return parts.joined(separator: "，")
+    }
+
+    private var weatherCard: some View {
+        Button {
+            showWeatherSheet = true
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                pitCardHeader("天气", systemName: weatherSymbol, tint: weatherStyle.tint)
+
+                Spacer(minLength: 0)
+
+                Text(temperatureText)
+                    .font(NumericType.display(24))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(height: 30, alignment: .bottomLeading)
+
+                Text(weatherCardDetail)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(height: 20, alignment: .leading)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(pitCardBackground([
+                Color(red: 0.93, green: 0.96, blue: 1.0),
+                Color(red: 0.99, green: 1.0, blue: 1.0)
+            ]))
+            .contentShape(pitCardShape)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(weatherCardAccessibilityLabel)
+            .accessibilityHint("查看天气详情")
+        }
+        .buttonStyle(IconPressStyle(pressedOpacity: 0.9))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: 油价卡
+
+    private var fuelCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            pitCardHeader(
+                "今日油价",
+                systemName: "fuelpump",
+                tint: Color(red: 0.93, green: 0.62, blue: 0.12)
+            )
+
+            Spacer(minLength: 0)
+
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(fuelPrimary)
+                    .font(NumericType.display(24))
+                    .foregroundStyle(fuelPrice == nil ? Theme.textSecondary : Theme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                if fuelPrice != nil {
+                    Text("元/L")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+            .frame(height: 30, alignment: .bottomLeading)
+
+            HStack(spacing: 3) {
+                ForEach([92, 95, 98], id: \.self) { grade in
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) { fuelGrade = grade }
+                    } label: {
+                        Text("\(grade)")
+                            .font(NumericType.display(10))
+                            .foregroundStyle(fuelGrade == grade ? Color.white : Theme.textSecondary)
+                            .frame(width: 24, height: 19)
+                            .background(fuelGrade == grade
+                                        ? Theme.textPrimary
+                                        : Color.white.opacity(0.78))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(IconPressStyle(pressedOpacity: 0.6))
+                    .accessibilityLabel("\(grade)号汽油")
+                    .accessibilityAddTraits(fuelGrade == grade ? [.isButton, .isSelected] : .isButton)
+                }
+            }
+            .frame(height: 20, alignment: .leading)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(pitCardBackground([
+            Color(red: 1.0, green: 0.96, blue: 0.88),
+            Color(red: 1.0, green: 0.90, blue: 0.72)
+        ]))
+        .contentShape(pitCardShape)
+        .onTapGesture { showFuelSheet = true }
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: Text("查看油价详情")) { showFuelSheet = true }
+    }
+
+    // MARK: 路况卡
+
+    private var trafficCardColors: [Color] {
+        switch trafficLevel {
+        case 0:
+            return [Color(red: 0.92, green: 0.98, blue: 0.94),
+                    Color(red: 0.99, green: 1.0, blue: 0.99)]
+        case 1:
+            return [Color(red: 1.0, green: 0.97, blue: 0.88),
+                    Color(red: 1.0, green: 0.99, blue: 0.95)]
+        default:
+            return [Color(red: 1.0, green: 0.94, blue: 0.93),
+                    Color(red: 1.0, green: 0.99, blue: 0.98)]
+        }
+    }
+
+    /// 三张并排小卡共用的标题行：图标固定在标题左侧，三张卡等宽后徽标自然成一列。
+    /// 图形统一 10×10 画布，按比例缩放进 18pt 圆底，避免云、油泵、汽车的原始宽度不同而显得一大一小。
+    private func pitCardHeader(_ title: String, systemName: String, tint: Color) -> some View {
+        HStack(alignment: .center, spacing: 5) {
+            ZStack {
+                Circle().fill(tint.opacity(0.12))
+                Image(systemName: systemName)
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(tint)
+                    .frame(width: 10, height: 10)
+            }
+            .frame(width: 18, height: 18)
+
+            Text(title)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+
+            Spacer(minLength: 0)
+        }
+        .frame(height: 18)
+        .accessibilityHidden(true)
+    }
+
+    private var trafficCard: some View {
+        Button {
+            showTrafficSheet = true
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                pitCardHeader("路况预估", systemName: "car", tint: trafficColor)
+
+                Spacer(minLength: 0)
+
+                Text(trafficText)
+                    .font(NumericType.display(24))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                    .frame(height: 30, alignment: .bottomLeading)
+
+                Text("按出发时间")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .frame(height: 20, alignment: .leading)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(pitCardBackground(trafficCardColors))
+            .contentShape(pitCardShape)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("路况预估，\(trafficText)，当前时段")
+            .accessibilityHint("查看路况预估详情")
+        }
+        .buttonStyle(IconPressStyle(pressedOpacity: 0.9))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func metricTile<Chart: View>(
@@ -956,23 +1366,23 @@ struct DesignHomeView: View {
             VStack(spacing: 0) {
                 chart()
                     .frame(height: 44)
-                HStack(alignment: .firstTextBaseline, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(value)
-                        .font(.system(size: 19, weight: .semibold).monospacedDigit())
+                        .font(NumericType.display(19))
                         .foregroundStyle(Theme.textPrimary)
                     if let unit, value != "—" {
                         Text(unit)
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(Theme.textSecondary)
                     }
+                    if !label.isEmpty {
+                        Text(label)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(1)
+                    }
                 }
-                .padding(.top, 7)
-                Text(label)
-                    // 浅底上的说明性整句按规范用 12pt：11pt 在白底的
-                    // 对比与可读性都不够，深色 HUD 才用 11。
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.textSecondary)
-                    .padding(.top, 3)
+                .padding(.top, 9)
             }
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
@@ -987,31 +1397,21 @@ struct DesignHomeView: View {
         .buttonStyle(RowPressStyle())
     }
 
-    /// 统一的仪表圆环：起点在顶部，缺口朝下，接近健康类 App 的指标环
-    private func metricRing<Content: View>(
-        progress: Double,
-        color: Color,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        ZStack {
-            Circle()
-                .stroke(Theme.hairlineStrong, lineWidth: 4)
-            if progress > 0 {
-                Circle()
-                    .trim(from: 0, to: max(0.08, min(1, progress)))
-                    .stroke(color, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            }
-            content()
-        }
-        .frame(width: 44, height: 44)
+    /// 三档油价共用 28pt 轨道。柱身收窄到 12pt 后，即使三档只差几毛钱，
+    /// 也会读成一组柱状图，而不是三个等高的圆点。
+    private func fuelBarHeight(for grade: Int) -> CGFloat {
+        guard fuel != nil, let price = fuelPrice(for: grade) else { return 0 }
+        guard let range = fuelPriceRange, range.max - range.min > 0.001 else { return 22 }
+        let normalized = (price - range.min) / (range.max - range.min)
+        return 16 + CGFloat(normalized) * 12
     }
 
-    /// 油价没有"完成度"可言：三档标号直接列出来，点了就切换，
-    /// 弧长既不能表达价格高低，也不该假装是油量。
+    /// 选中标号保持黑色，其余压成浅灰；轨道始终保留，
+    /// 没有报价时就是一张空柱图，而不是三颗来历不明的点。
     private var fuelTile: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 2) {
+            // 三档平分整列宽度：此前 28pt 宽 + 8pt 间距，最右侧很难点到。
+            HStack(alignment: .bottom, spacing: 0) {
                 ForEach([92, 95, 98], id: \.self) { grade in
                     Button {
                         if fuelGrade == grade {
@@ -1021,17 +1421,27 @@ struct DesignHomeView: View {
                         }
                     } label: {
                         VStack(spacing: 3) {
-                            Text("\(grade)")
-                                .font(.system(size: 12, weight: fuelGrade == grade ? .bold : .regular).monospacedDigit())
+                            Spacer(minLength: 0)
+                            ZStack(alignment: .bottom) {
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .fill(Theme.textTertiary.opacity(0.06))
+                                    .frame(width: 12, height: 28)
+                                if fuelBarHeight(for: grade) > 0 {
+                                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                        .fill(fuelGrade == grade
+                                              ? Theme.textPrimary
+                                              : Theme.textTertiary.opacity(0.22))
+                                        .frame(width: 12, height: fuelBarHeight(for: grade))
+                                }
+                            }
+                            .frame(width: 12, height: 28, alignment: .bottom)
+                            Text("\(grade)#")
+                                .font(NumericType.display(9.5))
                                 .foregroundStyle(fuelGrade == grade ? Theme.textPrimary : Theme.textTertiary)
-                            // 价格固定居中显示，必须有一条短线把数字和当前标号绑定，
-                            // 否则切到 95/98 时数字仍停在中间，像是 95 的价格。
-                            Capsule()
-                                .fill(fuelGrade == grade ? Theme.textPrimary : Color.clear)
-                                .frame(width: 14, height: 2)
                         }
-                        // 点击区保持 34x44：三个标号挨得近，太小容易点错
-                        .frame(width: 34, height: 44)
+                        // 三档均分瓦片宽度：固定 40pt 在 SE（每列约 37pt）会横向溢出，
+                        // 98# 紧贴天气瓦片；改成均分既对齐又不挤。高度 48pt 让纵向更好点。
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .bottom)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(IconPressStyle(pressedOpacity: 0.5))
@@ -1039,25 +1449,14 @@ struct DesignHomeView: View {
                     .accessibilityAddTraits(fuelGrade == grade ? [.isButton, .isSelected] : .isButton)
                 }
             }
-            .frame(height: 44)
+            .frame(height: 48)
 
-            HStack(alignment: .firstTextBaseline, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(fuelPrimary)
-                    .font(.system(size: 19, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(Theme.textPrimary)
-                if fuelPrice != nil {
-                    Text("元/L")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Theme.textSecondary)
-                }
+                    .font(NumericType.display(fuelPrice == nil ? 14 : 19, bold: fuelPrice != nil))
+                    .foregroundStyle(fuelPrice == nil ? Theme.textSecondary : Theme.textPrimary)
             }
-            .padding(.top, 7)
-
-            Text("今日油价")
-                // 与同排的「路况预估」「雨」保持一致：同一行三个指标说明不能有两种字号
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.textSecondary)
-                .padding(.top, 3)
+            .padding(.top, 9)
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
@@ -1068,21 +1467,27 @@ struct DesignHomeView: View {
         // 三档标号在油价面板里也能选，瓦片本身合成一个按钮即可；
         // 用 .contain 时子按钮进不了读屏焦点链。
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("今日油价，\(fuelLabel)，\(fuelPrimary)元每升")
+        .accessibilityLabel(fuelPrice == nil
+                            ? "今日油价，未更新"
+                            : "今日油价，\(fuelLabel)，\(fuelPrimary)元每升")
         .accessibilityHint("查看油价详情")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { showFuelSheet = true }
     }
 
-    /// 天气没有"完成度"：温度映射到圆环只是装饰，直接用天气图标
-    /// （晴=太阳、阴=云），预警用右上角一个圆点标出。
+    /// 有逐小时数据时画「前后 4 小时」的气温曲线；没有 hourly 才退回天气图标。
+    /// 当前整点用空心圆标记，曲线两角标出前后端点温度，大数字仍是当前温度。
     private var weatherGauge: some View {
         ZStack(alignment: .topTrailing) {
-            Image(systemName: weatherSymbol)
-                .font(.system(size: 27, weight: .regular))
-                .symbolRenderingMode(.monochrome)
-                .foregroundStyle(Theme.textPrimary)
-                .frame(maxWidth: .infinity, alignment: .center)
+            if let curve = weatherCurveData {
+                weatherCurve(curve)
+            } else {
+                Image(systemName: weatherSymbol)
+                    .font(.system(size: 27, weight: .regular))
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(Theme.textPrimary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
 
             if activeWeatherWarning != nil {
                 Image(systemName: "exclamationmark")
@@ -1095,7 +1500,132 @@ struct DesignHomeView: View {
                     .accessibilityHidden(true)
             }
         }
-        .frame(width: 44, height: 44)
+        .frame(maxWidth: .infinity)
+        .frame(height: 44)
+    }
+
+    private func weatherCurve(_ data: WeatherCurveData) -> some View {
+        GeometryReader { geo in
+            let points = weatherCurvePoints(data.temps, size: geo.size)
+            ZStack(alignment: .topLeading) {
+                weatherAreaPath(points, baseline: geo.size.height - 14)
+                    .fill(Theme.textPrimary.opacity(0.045))
+
+                weatherLinePath(points)
+                    .stroke(
+                        Theme.textPrimary,
+                        style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round)
+                    )
+
+                // 当前整点：空心圆 + 上方短线，和参考图的「现在」标记一致。
+                if data.currentIndex < points.count {
+                    let point = points[data.currentIndex]
+                    Circle()
+                        .fill(Color.white)
+                        .overlay(Circle().stroke(Theme.textPrimary, lineWidth: 1.7))
+                        .frame(width: 9, height: 9)
+                        .position(point)
+                    Capsule()
+                        .fill(Theme.textPrimary)
+                        .frame(width: 1.2, height: 5.5)
+                        .position(x: point.x, y: max(3, point.y - 8.5))
+                }
+
+                // 两端温度压在曲线下方两角，代替额外一行说明文字。
+                Text(weatherTempLabel(data.temps[0]))
+                    .font(NumericType.display(9.5, bold: false))
+                    .foregroundStyle(Theme.textTertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .offset(y: geo.size.height - 13)
+                Text(weatherTempLabel(data.temps[data.temps.count - 1]))
+                    .font(NumericType.display(9.5, bold: false))
+                    .foregroundStyle(Theme.textTertiary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .offset(y: geo.size.height - 13)
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+        }
+        // 左右各留 5pt：曲线永远待在自己的列里，不会压到相邻列。
+        .padding(.horizontal, 5)
+        .accessibilityHidden(true)
+    }
+
+    private func weatherCurvePoints(_ temps: [Double], size: CGSize) -> [CGPoint] {
+        guard let low = temps.min(), let high = temps.max(), temps.count > 1 else { return [] }
+        let span = max(high - low, 1)
+        // 左右各留 5pt：当前点圆圈半径 4.5pt，落在两端时也不会被裁掉。
+        let usableWidth = max(1, size.width - 10)
+        // 顶部留 12pt 给「现在」短线，底部留 14pt 给两端温度。
+        let top: CGFloat = 12
+        let bottom = max(top + 1, size.height - 14)
+        return temps.enumerated().map { index, temp in
+            let x = 5 + CGFloat(index) / CGFloat(temps.count - 1) * usableWidth
+            let y = top + (1 - CGFloat((temp - low) / span)) * (bottom - top)
+            return CGPoint(x: x, y: y)
+        }
+    }
+
+    private func weatherTempLabel(_ temp: Double) -> String {
+        "\(Int(temp.rounded()))°"
+    }
+
+    /// 自然三次样条：曲率也连续（C2），比 Catmull-Rom 少一点平台段的「折一下」。
+    /// 9 个点等距，直接解三对角方程求每个点的二阶导，再转成贝塞尔控制点。
+    private func weatherLinePath(_ points: [CGPoint]) -> Path {
+        var path = Path()
+        guard points.count > 1 else {
+            if let first = points.first { path.move(to: first) }
+            return path
+        }
+        let n = points.count
+        let h = points[1].x - points[0].x
+        guard h > 0 else {
+            path.move(to: points[0])
+            path.addLine(to: points[n - 1])
+            return path
+        }
+
+        // 自然边界：首尾二阶导为 0；内部点满足 M[i-1] + 4M[i] + M[i+1] = 6·Δ²y/h²。
+        var second = [CGFloat](repeating: 0, count: n)
+        if n > 2 {
+            var upper = [CGFloat](repeating: 1, count: n)
+            var rhs = [CGFloat](repeating: 0, count: n)
+            for i in 1..<(n - 1) {
+                let ddy = points[i + 1].y - 2 * points[i].y + points[i - 1].y
+                rhs[i] = 6 * ddy / (h * h)
+            }
+            // Thomas 消元；a=1、b=4、c=1。
+            for i in 1..<(n - 1) {
+                let factor = 1 / (4 - (i == 1 ? 0 : upper[i - 1]))
+                upper[i] = factor
+                rhs[i] = (rhs[i] - (i == 1 ? 0 : rhs[i - 1])) * factor
+            }
+            for i in stride(from: n - 2, through: 1, by: -1) {
+                second[i] = rhs[i] - upper[i] * second[i + 1]
+            }
+        }
+
+        path.move(to: points[0])
+        for i in 0..<(n - 1) {
+            let p1 = points[i]
+            let p2 = points[i + 1]
+            let slope = (p2.y - p1.y) / h
+            let startSlope = slope - h * (2 * second[i] + second[i + 1]) / 6
+            let endSlope = slope + h * (second[i] + 2 * second[i + 1]) / 6
+            let control1 = CGPoint(x: p1.x + h / 3, y: p1.y + h / 3 * startSlope)
+            let control2 = CGPoint(x: p2.x - h / 3, y: p2.y - h / 3 * endSlope)
+            path.addCurve(to: p2, control1: control1, control2: control2)
+        }
+        return path
+    }
+
+    private func weatherAreaPath(_ points: [CGPoint], baseline: CGFloat) -> Path {
+        var path = weatherLinePath(points)
+        guard let first = points.first, let last = points.last else { return path }
+        path.addLine(to: CGPoint(x: last.x, y: baseline))
+        path.addLine(to: CGPoint(x: first.x, y: baseline))
+        path.closeSubpath()
+        return path
     }
 
     private var activeWeatherWarning: WeatherWarning? {
@@ -1122,11 +1652,347 @@ struct DesignHomeView: View {
     }
 
     private var trafficGauge: some View {
-        metricRing(progress: trafficProgress, color: trafficColor) {
-            Image(systemName: "road.lanes")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(trafficColor)
+        // 环越满越顺：畅通是一整圈，缓行/拥堵依次收短。
+        // 不用三段圆点，避免在小尺寸里又变成一组需要数格子的符号。
+        ZStack {
+            Circle()
+                .stroke(Theme.separator, lineWidth: 3.2)
+            Circle()
+                .trim(from: 0, to: trafficProgress)
+                .stroke(trafficColor, style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
         }
+        .frame(width: 34, height: 34)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityHidden(true)
+    }
+
+    private var trafficProgress: CGFloat {
+        switch trafficLevel {
+        case 0: return 1.0
+        case 1: return 0.62
+        default: return 0.38
+        }
+    }
+
+    // MARK: - 附近骑行动态
+
+    private var nearbyFooterHeight: CGFloat { isCompactHeight ? 54 : 58 }
+    /// 地图区吃掉卡片剩余高度；隐私开关保持一行，不参与地图缩放。
+    private var nearbyMapHeight: CGFloat { nearbyCardHeight - nearbyFooterHeight }
+    private var nearbyMapBackground: Color { Color(red: 0.96, green: 0.955, blue: 0.94) }
+
+    private func nearbyActivityBoard(width: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return VStack(spacing: 0) {
+            nearbyMapArea
+                .frame(height: nearbyMapHeight)
+                .clipped()
+                // MapKit 原生图层不吃 clipShape：用同色遮罩补出卡片上方的两个圆角。
+                .overlay { NearbyMapCornerCover(cornerRadius: 22) }
+
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(height: 1)
+            nearbyPrivacyRow
+                .frame(height: nearbyFooterHeight - 1)
+        }
+        .frame(width: width - 40, height: nearbyCardHeight)
+        .background(shape.fill(Color.white))
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Theme.hairlineStrong, lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.035), radius: 12, x: 0, y: 5)
+    }
+
+    /// 缩略地图只回答「这片区域大概在哪」：中心永远是自己，
+    /// 不画任何其他骑手点，也不显示精确距离和坐标。
+    private var nearbyMapArea: some View {
+        ZStack {
+            if currentCoordinate != nil {
+                // 缩略图禁用一切交互，镜头中心就是自己。定位点画在 Map 外层：
+                // 既不会被黑白图层的降饱和洗灰，也不会在卫星图层里被底图吞掉。
+                Map(position: $nearbyCamera, interactionModes: [])
+                    .mapStyle(nearbyMapLayer.mapStyle)
+                    // MapKit 没有原生灰度图层；用饱和度置零得到真正的黑白底图。
+                    .saturation(nearbyMapLayer == .monochrome ? 0 : 1)
+                    // 同一张 Map 换 style 时偶发不重绘，切换图层后靠 identity 重建。
+                    .id(nearbyMapLayer)
+                    .mapControlVisibility(.hidden)
+                    .overlay {
+                        nearbySelfMarker
+                            .allowsHitTesting(false)
+                    }
+                    // 法律信息贴着地图底边，抬高 6pt 再盖圆角才不会被切掉。
+                    .padding(.bottom, 6)
+                    .background(nearbyMapBackground)
+                    .accessibilityLabel("\(currentPlaceText)附近骑行动态地图")
+            } else {
+                nearbyMapPlaceholder
+            }
+
+            // 地图本身是整块可点区域：点击进入全屏地图，而不是直接跳路线列表。
+            // 图层菜单和右侧片区胶囊在它上层，仍各自保留自己的点击。
+            Button(action: openNearbyMap) {
+                Color.clear
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("全屏查看\(currentPlaceText)附近骑行动态地图")
+            .accessibilityHint("打开可缩放、可切换图层的全屏地图")
+
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
+                    nearbyPlaceChip
+                        // 定位胶囊只是标注，点击应穿透到下面的地图按钮。
+                        .allowsHitTesting(false)
+                    nearbyMapLayerMenu
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+            VStack(alignment: .trailing, spacing: 6) {
+                nearbyRegionPills
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        }
+    }
+
+    /// 自己的位置点：白圈 + 蓝点，和系统地图的「当前位置」同一套语言。
+    private var nearbySelfMarker: some View {
+        ZStack {
+            Circle()
+                .fill(Color.white)
+                .frame(width: 22, height: 22)
+                .shadow(color: Color.black.opacity(0.18), radius: 4, x: 0, y: 1)
+            Circle()
+                .fill(Color(red: 0.04, green: 0.52, blue: 1.0))
+                .frame(width: 13, height: 13)
+        }
+        .accessibilityLabel("你的位置")
+    }
+
+    private var nearbyPlaceChip: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "location.fill")
+                .font(.system(size: 8.5, weight: .semibold))
+            Text(currentPlaceText)
+                .font(.system(size: 10.5, weight: .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(locationDeniedForWeather ? Theme.danger : Theme.textPrimary)
+        .padding(.horizontal, 9)
+        .frame(height: 26)
+        .background(Color.white.opacity(0.94))
+        .clipShape(Capsule())
+        .overlay(Capsule().strokeBorder(Color.black.opacity(0.05), lineWidth: 0.5))
+        .shadow(color: Color.black.opacity(0.12), radius: 5, x: 0, y: 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("当前位置，\(currentPlaceText)")
+    }
+
+    /// 缩略图也要能看出底图语言：黑白克制、标准清楚、卫星适合确认地形。
+    /// 选择写入 AppStorage，下次打开首页仍保持用户上次选的图层。
+    private var nearbyMapLayerMenu: some View {
+        Menu {
+            ForEach(NearbyMapLayer.allCases) { layer in
+                Button {
+                    guard layer != nearbyMapLayer else { return }
+                    Haptics.selection()
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        nearbyMapLayerRawValue = layer.rawValue
+                    }
+                } label: {
+                    Label(
+                        layer.title,
+                        systemImage: layer == nearbyMapLayer ? "checkmark" : layer.icon
+                    )
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "square.3.layers.3d")
+                    .font(.system(size: 8.5, weight: .semibold))
+                Text(nearbyMapLayer.title)
+                    .font(.system(size: 10.5, weight: .medium))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .foregroundStyle(Theme.textPrimary)
+            .padding(.horizontal, 9)
+            .frame(height: 26)
+            .background(Color.white.opacity(0.94))
+            .clipShape(Capsule())
+            .overlay(Capsule().strokeBorder(Color.black.opacity(0.05), lineWidth: 0.5))
+            .shadow(color: Color.black.opacity(0.12), radius: 5, x: 0, y: 2)
+        }
+        .accessibilityLabel("地图图层")
+        .accessibilityValue(nearbyMapLayer.title)
+        .accessibilityHint("切换黑白、标准或卫星地图")
+    }
+
+    /// 片区胶囊只写「地名 + 人数」，不出现头像、昵称、精确距离。
+    /// 点胶囊进该片区路线合集，而不是任何人的主页。
+    @ViewBuilder
+    private var nearbyRegionPills: some View {
+        if let snapshot = nearby, !snapshot.regions.isEmpty {
+            ForEach(Array(snapshot.regions.prefix(2))) { region in
+                Button {
+                    Haptics.selection()
+                    onOpenNearbyRegion(region.province, region.city)
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(Theme.success)
+                            .frame(width: 6, height: 6)
+                        Text(nearbyRegionTitle(region.region))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Theme.textPrimary)
+                        Text("\(region.riderCount) 位在骑")
+                            .font(NumericType.display(10.5, bold: false))
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 27)
+                    .background(Color.white.opacity(0.94))
+                    .clipShape(Capsule())
+                    .overlay(Capsule().strokeBorder(Color.black.opacity(0.05), lineWidth: 0.5))
+                    .shadow(color: Color.black.opacity(0.12), radius: 5, x: 0, y: 2)
+                }
+                .buttonStyle(IconPressStyle(pressedOpacity: 0.7))
+                .accessibilityLabel(nearbyRegionAccessibilityLabel(region))
+                .accessibilityHint("打开该片区的路线合集")
+            }
+        } else if nearby == nil {
+            nearbyStatusPill("正在聚合…", loading: true)
+        } else {
+            nearbyStatusPill("暂时没有在骑的摩友", loading: false)
+        }
+    }
+
+    private func nearbyStatusPill(_ text: String, loading: Bool) -> some View {
+        HStack(spacing: 6) {
+            if loading {
+                ProgressView()
+                    .controlSize(.mini)
+            } else {
+                Circle()
+                    .fill(Theme.textTertiary)
+                    .frame(width: 6, height: 6)
+            }
+            Text(text)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 9)
+        .frame(height: 27)
+        .background(Color.white.opacity(0.94))
+        .clipShape(Capsule())
+        .shadow(color: Color.black.opacity(0.12), radius: 5, x: 0, y: 2)
+    }
+
+    /// 没有定位时不用假地图，明确告诉用户地图依赖定位。
+    private var nearbyMapPlaceholder: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.94, green: 0.96, blue: 0.94),
+                         Color(red: 0.97, green: 0.97, blue: 0.95)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            VStack(spacing: 6) {
+                Image(systemName: "location.slash")
+                    .font(.system(size: 20, weight: .medium))
+                Text("开启定位，看看附近谁在路上")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(Theme.textTertiary)
+        }
+    }
+
+    private var nearbyPrivacyRow: some View {
+        Toggle(isOn: nearbyShareBinding) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(nearbyShareSaving ? "正在保存…" : "参与附近动态")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                Text(nearbyNotice ?? "只显示片区人数，不展示身份、坐标和距离")
+                    .font(.system(size: 10))
+                    .foregroundStyle(nearbyNotice == nil ? Theme.textTertiary : Theme.danger)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+            }
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .tint(Theme.textPrimary)
+        .disabled(nearbyShareSaving)
+        .padding(.horizontal, 16)
+    }
+
+    private var nearbyShareBinding: Binding<Bool> {
+        Binding(get: { nearbyShareEnabled }, set: { newValue in
+            guard newValue != nearbyShareEnabled, !nearbyShareSaving else { return }
+            Haptics.selection()
+            if GaragePreviewData.isActive {
+                nearbyShareEnabled = newValue
+                return
+            }
+            let previous = nearbyShareEnabled
+            nearbyShareEnabled = newValue
+            nearbyShareSaving = true
+            Task {
+                let saved = await auth.updateNearbyShareEnabled(newValue)
+                nearbyShareSaving = false
+                if saved {
+                    showNearbyNotice(newValue ? "已参与，仅显示片区人数" : "已退出附近动态")
+                    await loadNearbyActivity(force: true)
+                } else {
+                    nearbyShareEnabled = previous
+                    showNearbyNotice("隐私设置未保存，请稍后重试")
+                }
+            }
+        })
+    }
+
+    private func showNearbyNotice(_ text: String) {
+        nearbyNotice = text
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if nearbyNotice == text { nearbyNotice = nil }
+        }
+    }
+
+    private func nearbyRegionTitle(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let suffixes = ["特别行政区", "维吾尔自治区", "壮族自治区", "回族自治区",
+                        "自治区", "自治州", "自治县", "地区", "盟", "省", "市", "区", "县"]
+        for suffix in suffixes where text.hasSuffix(suffix) {
+            text = String(text.dropLast(suffix.count))
+            break
+        }
+        if let range = text.range(of: "(?:[\\u4e00-\\u9fa5]{1,3}族)+$", options: .regularExpression) {
+            text.removeSubrange(range)
+        }
+        guard !text.isEmpty else { return raw }
+        return text.hasSuffix("片区") ? text : text + "片区"
+    }
+
+    private func nearbyRegionAccessibilityLabel(_ region: NearbyActivityRegion) -> String {
+        var parts = [nearbyRegionTitle(region.region), "\(region.riderCount) 位摩友正在骑行"]
+        if region.recentCheckin { parts.append("刚刚有人完成打卡") }
+        return parts.joined(separator: "，")
+    }
+
+    /// 点缩略地图进入全屏地图；片区路线入口仍由右侧胶囊和全屏地图里的片区行提供。
+    private func openNearbyMap() {
+        Haptics.selection()
+        showsNearbyMap = true
     }
 
     // MARK: - 上次骑行
@@ -1136,6 +2002,7 @@ struct DesignHomeView: View {
     private func compactLastRideRow(width: CGFloat) -> AnyView {
         let ride = currentVehicle.flatMap { recentRidesByVehicle[$0.id] }
         let loaded = recentRidesLoaded
+        let hasTrack = ride?.hasRecordedTrack ?? false
         let title: String = {
             guard let ride else { return loaded ? "这辆车还没有骑行记录" : "载入中" }
             return ride.displayName
@@ -1153,20 +2020,24 @@ struct DesignHomeView: View {
                     Text("上次骑行")
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.textTertiary)
-                    Text(title)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(title)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Theme.textPrimary)
+                            .lineLimit(1)
+                        if ride != nil, !hasTrack {
+                            rideStatusChip("轨迹未记录")
+                            if isShortRide(ride, seconds: ride?.durationS) {
+                                rideStatusChip("短行程")
+                            }
+                        }
+                    }
                 }
                 Spacer(minLength: 8)
                 if let distance {
                     Text(distance)
-                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                        .font(NumericType.display(13))
                         .foregroundStyle(Theme.textPrimary)
-                } else if ride != nil, loaded {
-                    Text("轨迹未记录")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textTertiary)
                 }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .semibold))
@@ -1178,9 +2049,11 @@ struct DesignHomeView: View {
         }
         .buttonStyle(RowPressStyle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("上次骑行，" + title + (distance.map { "，" + $0 } ?? ""))
+        .accessibilityLabel("上次骑行，" + title
+                            + (distance.map { "，" + $0 } ?? "")
+                            + (ride != nil && !hasTrack ? "，轨迹未记录" : ""))
         .accessibilityHint("打开骑行记录")
-        .position(x: width / 2, y: 474))
+        .position(x: width / 2, y: lastRideLayout.rowY))
     }
 
     private func lastRideRow(width: CGFloat) -> AnyView {
@@ -1233,6 +2106,14 @@ struct DesignHomeView: View {
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.textTertiary)
                             .lineLimit(1)
+                        if ride != nil, !hasTrack {
+                            HStack(spacing: 5) {
+                                rideStatusChip("轨迹未记录")
+                                if isShortRide(ride, seconds: seconds) {
+                                    rideStatusChip("短行程")
+                                }
+                            }
+                        }
                     }
 
                     Spacer(minLength: 8)
@@ -1241,46 +2122,26 @@ struct DesignHomeView: View {
                         if hasTrack {
                             HStack(alignment: .firstTextBaseline, spacing: 2) {
                                 Text(String(format: "%.1f", distance))
-                                    .font(.system(size: 25, weight: .bold).monospacedDigit())
+                                    .font(NumericType.display(20))
                                     .foregroundStyle(Theme.textPrimary)
                                 Text("km")
                                     .font(.system(size: 10.5, weight: .medium))
                                     .foregroundStyle(Theme.textSecondary)
                             }
-                        } else {
-                            Text("轨迹未记录")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Theme.textTertiary)
                         }
                     }
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.chevron)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(lastRideAccessibilityLabel(ride, seconds: seconds))
 
-                // 没有轨迹时极速/均速必然为空，只剩「时长」一项会像被漏掉的残块；
-                // 这种情况把时长并回副标题，统计行整段不出现。
-                if ride != nil, hasTrack {
-                    Rectangle()
-                        .fill(Theme.hairline)
-                        .frame(height: 1)
-                        .padding(.top, 12)
-
-                    HStack(spacing: 0) {
-                        lastStat("时长", durationCompact(seconds))
-                        // 没有轨迹时极速/均速必然为空，两个破折号只会制造噪音
-                        if hasTrack {
-                            dividerV
-                            lastStat("极速", (ride?.maxSpeed).flatMap { $0 > 0 ? String(format: "%.0f km/h", $0) : nil } ?? "—")
-                            dividerV
-                            lastStat("均速", (ride?.avgSpeed).flatMap { $0 > 0 ? String(format: "%.1f km/h", $0) : nil } ?? "—")
-                        }
-                    }
-                    .padding(.top, 11)
-                }
             }
             .padding(.horizontal, 20)
-            // 头部 64 + 分隔线 + 三项统计约需 127pt，122 会把统计行裁掉
-            .frame(width: width, height: lastRideLayout.rowHeight, alignment: .top)
+            // 64pt 缩略图 + 上下各 6pt；三项极速/均速留在记录页，首页只保留时长。
+            .frame(width: width, height: lastRideLayout.rowHeight, alignment: .center)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPressStyle())
@@ -1288,35 +2149,36 @@ struct DesignHomeView: View {
         .position(x: width / 2, y: lastRideLayout.rowY))
     }
 
-    private func lastStat(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(value)
-                .font(.system(size: 14, weight: .semibold).monospacedDigit())
-                .foregroundStyle(Theme.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Text(label)
-                .font(.system(size: 10.5))
-                .foregroundStyle(Theme.textSecondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    private func rideStatusChip(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(Theme.textTertiary)
+            .padding(.horizontal, 6)
+            .frame(height: 17)
+            .background(Theme.lightField)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+    }
+
+    private func isShortRide(_ ride: RecentRide?, seconds: Int?) -> Bool {
+        guard let ride, !ride.hasRecordedTrack, let seconds else { return false }
+        return seconds > 0 && seconds < 120
     }
 
     private func routeThumb(_ ride: RecentRide?) -> some View {
-        // 有真实轨迹时画实线；没有轨迹时用浅灰虚线画路线形状，并由右侧
-        // 「轨迹未记录」明确说明状态，避免只剩一个灰色地图占位图标。
+        // 只有真实轨迹才画线。没有轨迹时画一条假虚线会被读成「路线已记录」，
+        // 这里直接给 GPS 关闭的图形状态，和文字 chip 说同一件事。
         let hasTrack = ride?.hasRecordedTrack ?? false
         let points = thumbPoints(for: ride)
         return ZStack {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .fill(Theme.lightField)
 
-            if points.count >= 2 {
-                MiniRouteThumb(
-                    points: points,
-                    tint: hasTrack ? Theme.routeSignal : Theme.textTertiary.opacity(0.85),
-                    dashed: !hasTrack
-                )
+            if hasTrack, points.count >= 2 {
+                MiniRouteThumb(points: points, tint: Theme.routeSignal, dashed: false)
+            } else if !hasTrack, ride != nil {
+                Image(systemName: "location.slash")
+                    .font(.system(size: 20, weight: .light))
+                    .foregroundStyle(Theme.textTertiary.opacity(0.9))
             } else {
                 Image(systemName: "map")
                     .font(.system(size: 19, weight: .light))
@@ -1386,17 +2248,16 @@ struct DesignHomeView: View {
         .padding(.bottom, 20)
         // 小屏(SE)上「本次出发」卡片会正好切在按钮栏上沿:没有渐变就像被裁坏,
         // 统一走 wellwayBottomBar(),和出发页 / 路线详情 / 骑行总结保持一致。
-        .wellwayBottomBar()
+        .wellwayBottomBar(showsSeparator: false)
     }
 
     /// 上次骑行副标题：有轨迹时只放时间；无轨迹时把时长并入，避免统计行只剩一项
     private func lastRideSubtitle(_ ride: RecentRide?, seconds: Int?) -> String {
         guard ride != nil else { return "完成一次骑行后会出现在这里" }
-        var parts = [dateText(ride?.startedAt)]
         if !(ride?.hasRecordedTrack ?? false), let seconds, seconds > 0 {
-            parts.append("时长 \(durationCompact(seconds))")
+            return "\(dateText(ride?.startedAt)) 仅记录时长 \(durationCompact(seconds))"
         }
-        return parts.joined(separator: " · ")
+        return dateText(ride?.startedAt)
     }
 
     private func dateText(_ date: Date?) -> String {
@@ -1426,6 +2287,9 @@ struct DesignHomeView: View {
             }
         } else {
             parts.append("轨迹未记录")
+            if isShortRide(ride, seconds: seconds) {
+                parts.append("短行程")
+            }
         }
         return parts.filter { !$0.isEmpty }.joined(separator: "，")
     }
@@ -1574,13 +2438,13 @@ private struct FuelPriceSheet: View {
                 Text("本地油价")
                     // 与路况预估/天气/车辆详情同一档 22pt 粗体：
                     // 同页三个底部面板的标题原来一个是 22、两个是 17，放在一起明显不齐。
-                    .font(.system(size: 22, weight: .bold))
+                    .font(.system(size: 17, weight: .bold))
                 Spacer()
                 Button { dismiss() } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 48, height: 48)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(IconPressStyle())
@@ -1605,7 +2469,7 @@ private struct FuelPriceSheet: View {
                             Spacer()
                             HStack(alignment: .firstTextBaseline, spacing: 3) {
                                 Text(row.price)
-                                    .font(.system(size: 16, weight: .semibold).monospacedDigit())
+                                    .font(NumericType.display(16))
                                 Text("元/L")
                                     .font(.system(size: 11))
                                     .foregroundStyle(Theme.textSecondary)
@@ -1701,10 +2565,17 @@ private struct FuelPriceSheet: View {
 private struct WeatherDetailSheet: View {
     let weather: WeatherSnapshot?
     var placeName: String? = nil
+    var coordinate: CLLocationCoordinate2D? = nil
     let onRetry: (() async -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var isRetrying = false
     @State private var isWarningExpanded = false
+    @State private var airQuality: AirQualitySnapshot?
+    @State private var isLoadingAirQuality = false
+    @State private var airQualityLoadFailed = false
+
+    private let pageBackground = Color(red: 0xEA / 255, green: 0xF1 / 255, blue: 0xF7 / 255)
+    private let cardFill = Color.white
 
     private var style: WeatherVisuals.Style {
         WeatherVisuals.style(
@@ -1721,18 +2592,15 @@ private struct WeatherDetailSheet: View {
         Array((weather?.hourly ?? []).prefix(12))
     }
 
-    private var sheetHeight: CGFloat {
-        guard weather != nil else { return 240 }
-        // 336 装不下「当前天气 + 三项指标 + 逐小时 + 数据来源」整块：
-        // SE 上数据来源那行会贴着屏幕底边，还差 30pt 才能滚到底。
-        // iOS 26 的 sheet 会在 detent 之外再补安全区，实测高度会把空白留在底部。
-        // SE 的可用宽度更窄，逐小时和来源行需要 380pt 才能一次看全；Pro 330pt 足够。
-        let tall = UIScreen.main.bounds.height >= 700
-        // SE 更窄，来源说明会折成两行，380 时最后一行正好压在圆角边上，
-        // 看起来像被裁掉；415 才能让「数据来源」整行落在白色区域内。
-        var height: CGFloat = hourly.isEmpty ? 230 : (tall ? 330 : 415)
-        if weather?.warnings?.first != nil { height += 86 }
-        return min(height, 560)
+    /// 当前 + 未来 12 小时温度，用于卡片里的趋势曲线。
+    private var trendTemps: [Double] {
+        guard let weather else { return [] }
+        return [weather.current.temperature2m] + hourly.map(\.temp)
+    }
+
+    private var coordinateKey: String {
+        guard let coordinate else { return "none" }
+        return String(format: "%.3f,%.3f", coordinate.latitude, coordinate.longitude)
     }
 
     private var sourceLabel: String {
@@ -1749,251 +2617,986 @@ private struct WeatherDetailSheet: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center) {
-            Text(placeName.map { "\($0) · 天气" } ?? "天气")
-                // 与同页油价/路况面板统一 22pt 粗体
-                .font(.system(size: 22, weight: .bold))
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(placeName ?? "当前位置")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(Theme.textPrimary)
+                Text("天气实况")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.textTertiary)
+            }
             Spacer()
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(Theme.textSecondary)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 32, height: 32)
+                    .background(Color.white.opacity(0.85), in: Circle())
                     .contentShape(Rectangle())
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(IconPressStyle())
             .accessibilityLabel("关闭")
         }
+        .padding(.horizontal, 20)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(spacing: 0) {
             header
 
             if let weather {
                 ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 18) {
-                        HStack(spacing: 16) {
-                            Image(systemName: style.icon)
-                                .font(.system(size: 38, weight: .light))
-                                .foregroundStyle(style.tint)
-                                .frame(width: 48, height: 48)
-
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("\(Int(weather.current.temperature2m.rounded()))°")
-                                    .font(.system(size: 34, weight: .semibold).monospacedDigit())
-                                Text(condition)
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(Theme.textSecondary)
-                            }
-
-                            Spacer(minLength: 0)
-
-                            VStack(alignment: .trailing, spacing: 5) {
-                                Text("体感 \(Int(weather.current.apparentTemperature.rounded()))°")
-                                Text("湿度 \(Int(weather.current.relativeHumidity2m.rounded()))%")
-                            }
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.textSecondary)
-                        }
-                        .padding(.top, 4)
-
-                        HStack(spacing: 0) {
-                            weatherDetailItem(
-                                title: "风速",
-                                value: String(format: "%.1f km/h", weather.current.windSpeed10m)
-                            )
-                            Divider().frame(height: 28)
-                            weatherDetailItem(
-                                title: "风向",
-                                value: WeatherVisuals.windDirection(weather.current.windDirection10m)
-                            )
-                            Divider().frame(height: 28)
-                            // 「骑行｜谨慎骑行」把同一个词写了两遍；
-                            // 指标名已经限定语境，值只留判定词（与出发页紧凑行一致）。
-                            weatherDetailItem(
-                                title: "骑行",
-                                value: Suitability.shortLabel(Suitability.score(weather))
-                            )
-                        }
+                    VStack(spacing: 12) {
+                        heroCard(weather)
 
                         if let warning = weather.warnings?.first {
-                            Button {
-                                guard !warning.text.isEmpty else { return }
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    isWarningExpanded.toggle()
-                                }
-                            } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("气象预警")
-                                        .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(Theme.danger)
-                                    Text(warning.title)
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(Theme.textPrimary)
-                                    if !warning.text.isEmpty {
-                                        Text(warning.text)
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(Theme.textSecondary)
-                                            .lineSpacing(2)
-                                            .lineLimit(isWarningExpanded ? nil : 3)
-                                            .multilineTextAlignment(.leading)
-                                        HStack(spacing: 3) {
-                                            Text(isWarningExpanded ? "收起" : "查看全文")
-                                            Image(systemName: isWarningExpanded ? "chevron.up" : "chevron.down")
-                                                .font(.system(size: 8, weight: .bold))
-                                        }
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(Theme.danger)
-                                        .padding(.top, 2)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(CardPressStyle(scale: 0.98))
-                            .padding(14)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Theme.danger.opacity(0.06))
-                            )
+                            warningCard(warning)
                         }
+
+                        trendCard
+
+                        metricsGrid(weather)
 
                         if !hourly.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                // 不再写「左右滑动」：能在同屏看到的小时数已经说明了
-                                // 后面还有内容，右缘渐隐负责把「可以滑」表达出来。
-                                Text("未来 \(hourly.count) 小时")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(Theme.textSecondary)
-
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 0) {
-                                        ForEach(hourly) { hour in
-                                            let hourStyle = WeatherVisuals.style(
-                                                for: hour.openMeteoCode,
-                                                isNight: WeatherVisuals.isNight(iso: hour.time)
-                                            )
-                                            VStack(spacing: 7) {
-                                                Text(hourLabel(hour.time))
-                                                    .font(.system(size: 11))
-                                                    .foregroundStyle(Theme.textSecondary)
-                                                Image(systemName: hourStyle.icon)
-                                                    .font(.system(size: 18, weight: .light))
-                                                    .foregroundStyle(hourStyle.tint)
-                                                    .frame(height: 24)
-                                                Text("\(Int(hour.temp.rounded()))°")
-                                                    .font(.system(size: 13, weight: .medium).monospacedDigit())
-                                                // 每个小时都挂一个「0%」既啰嗦又看不出是降水概率：
-                                                // 只在有降水时显示，并补一枚小雨滴；空列保留等高，避免整行错位。
-                                                HStack(spacing: 1) {
-                                                    if let pop = hour.pop, pop > 0 {
-                                                        Image(systemName: "drop.fill")
-                                                            .font(.system(size: 8))
-                                                        Text("\(pop)%")
-                                                            .font(.system(size: 11))
-                                                    }
-                                                }
-                                                .foregroundStyle(Theme.textSecondary)
-                                                .frame(height: 14)
-                                            }
-                                            // 略窄于 1/6 屏宽，右侧露出下一条，提示可以横滑
-                                            .frame(width: 54)
-                                        }
-                                    }
-                                }
-                                // 与骑行中/出发页的小时条一致：右缘 24pt 渐隐代替文字提示
-                                .overlay(alignment: .trailing) {
-                                    LinearGradient(
-                                        colors: [Color.white.opacity(0), Color.white],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                    .frame(width: 24)
-                                    .allowsHitTesting(false)
-                                }
-                            }
+                            hourlyCard
                         }
 
-                        Text("数据来源：\(sourceLabel) · 天气存在变化，出行前请以官方预报为准")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.textSecondary)
-                            .padding(.top, 2)
+                        Text("数据来源：\(sourceLabel)，出行前请以官方预报为准")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.textTertiary)
+                            .padding(.top, 6)
                     }
-                    .padding(.bottom, 24)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 2)
+                    .padding(.bottom, 32)
                 }
             } else {
-                VStack(spacing: 14) {
-                    Image(systemName: "cloud")
-                        .font(.system(size: 30, weight: .light))
-                        .foregroundStyle(Theme.textSecondary)
-                    Text(locationDenied ? "定位权限未开启" : "暂时无法获取天气")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.textSecondary)
-                    if locationDenied {
-                        Button {
-                            guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-                            UIApplication.shared.open(url)
-                        } label: {
-                            Text("去设置开启定位")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 52)
-                                .background(Color.black)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        .buttonStyle(SolidPressStyle())
-                    } else if let onRetry {
-                        Button {
-                            guard !isRetrying else { return }
-                            Task {
-                                isRetrying = true
-                                await onRetry()
-                                isRetrying = false
-                            }
-                        } label: {
-                            HStack(spacing: 7) {
-                                if isRetrying {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                        .tint(.white)
-                                }
-                                Text(isRetrying ? "正在获取" : "重新获取")
-                                    .font(.system(size: 16, weight: .semibold))
-                            }
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 52)
-                            .background(Color.black)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        .buttonStyle(SolidPressStyle())
-                        .disabled(isRetrying)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                failureState
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 18)
-        .background(Color.white)
-        .presentationDetents([.height(sheetHeight)])
-        .presentationCornerRadius(24)
-        .presentationBackground(Color.white)
+        .background(pageBackground)
+        .task(id: coordinateKey) { await loadAirQuality() }
+        .presentationDetents([.large])
+        .presentationCornerRadius(28)
+        .presentationBackground(pageBackground)
         .presentationDragIndicator(.visible)
     }
 
-    private func weatherDetailItem(title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.system(size: 12))
+    private var failureState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "cloud")
+                .font(.system(size: 32, weight: .light))
+                .foregroundStyle(Theme.textTertiary)
+            Text(locationDenied ? "定位权限未开启" : "暂时无法获取天气")
+                .font(.system(size: 13))
                 .foregroundStyle(Theme.textSecondary)
-            Text(value)
-                .font(.system(size: 13, weight: .medium))
-                .lineLimit(1)
+            if locationDenied {
+                Button {
+                    guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+                    UIApplication.shared.open(url)
+                } label: {
+                    Text("去设置开启定位")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 52)
+                        .background(Color.black)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(SolidPressStyle())
+            } else if let onRetry {
+                Button {
+                    guard !isRetrying else { return }
+                    Task {
+                        isRetrying = true
+                        await onRetry()
+                        isRetrying = false
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        if isRetrying {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        }
+                        Text(isRetrying ? "正在获取" : "重新获取")
+                            .font(.system(size: 16, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(Color.black)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(SolidPressStyle())
+                .disabled(isRetrying)
+            }
+        }
+        .padding(.horizontal, 32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: 顶部实况
+
+    private func heroCard(_ weather: WeatherSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(Int(weather.current.temperature2m.rounded()))°")
+                        .font(NumericType.display(62))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text(condition)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+
+                Spacer(minLength: 0)
+
+                Image(systemName: style.icon)
+                    .font(.system(size: 46, weight: .regular))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(style.tint)
+                    .padding(.top, 14)
+                    .accessibilityHidden(true)
+            }
+
+            HStack(spacing: 8) {
+                metricPill(
+                    icon: "thermometer.medium",
+                    text: "体感 \(Int(weather.current.apparentTemperature.rounded()))°"
+                )
+                metricPill(
+                    icon: "figure.outdoor.cycle",
+                    text: Suitability.shortLabel(Suitability.score(weather))
+                )
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 14)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [style.tint.opacity(0.14), Color.white],
+                        startPoint: .topTrailing,
+                        endPoint: .bottomLeading
+                    )
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(Color.white.opacity(0.7), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.04), radius: 10, y: 3)
+    }
+
+    private func metricPill(icon: String, text: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+            Text(text)
+                .font(.system(size: 12, weight: .medium))
+        }
+        .foregroundStyle(Theme.textPrimary.opacity(0.72))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.black.opacity(0.05), in: Capsule())
+    }
+
+    // MARK: 指标卡片
+
+    private var cardStroke: some View {
+        RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .stroke(Color.black.opacity(0.035), lineWidth: 1)
+    }
+
+    private func metricCard<Content: View>(
+        title: String,
+        icon: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Theme.textSecondary)
+
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 12)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 134, maxHeight: 134, alignment: .topLeading)
+        .background(cardFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(cardStroke)
+    }
+
+    private var gridColumns: [GridItem] {
+        if UIScreen.main.bounds.width < 380 {
+            return [GridItem(.flexible(), spacing: 12)]
+        }
+        return [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+    }
+
+    private func metricsGrid(_ weather: WeatherSnapshot) -> some View {
+        LazyVGrid(columns: gridColumns, spacing: 12) {
+            windCard(weather)
+            humidityCard(weather)
+
+            if coordinate != nil {
+                airQualityCard
+            }
+
+            if let cloud = weather.current.cloudCover {
+                cloudCard(cloud)
+            }
+            if weather.current.precipitation != nil {
+                precipitationCard(weather)
+            }
+            if let visibility = weather.current.visibility {
+                visibilityCard(visibility)
+            }
+            if let pressure = weather.current.surfacePressure {
+                pressureCard(pressure)
+            }
+            if let dew = weather.current.dewPoint {
+                dewPointCard(dew)
+            }
+            if let uv = weather.current.uvIndex {
+                uvCard(uv)
+            }
+            if let sunrise = weather.daily.sunrise.first,
+               let sunset = weather.daily.sunset.first {
+                sunCard(sunrise: sunrise, sunset: sunset)
+            }
+        }
+    }
+
+    private var trendCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: "chart.xyaxis.line")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("气温趋势")
+                    .font(.system(size: 12, weight: .medium))
+                Spacer(minLength: 0)
+                if let low = trendTemps.min(), let high = trendTemps.max() {
+                    Text("\(Int(low.rounded()))° – \(Int(high.rounded()))°")
+                        .font(NumericType.display(11))
+                }
+            }
+            .foregroundStyle(Theme.textSecondary)
+
+            if trendTemps.count > 1 {
+                GeometryReader { geo in
+                    let points = curvePoints(trendTemps, size: geo.size)
+                    ZStack(alignment: .topLeading) {
+                        areaPath(points, baseline: geo.size.height - 1)
+                            .fill(Theme.textPrimary.opacity(0.05))
+
+                        linePath(points)
+                            .stroke(
+                                Theme.textPrimary,
+                                style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+                            )
+
+                        if let first = points.first {
+                            Circle()
+                                .fill(Color.white)
+                                .overlay(Circle().stroke(Theme.textPrimary, lineWidth: 1.8))
+                                .frame(width: 7, height: 7)
+                                .position(first)
+                        }
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                }
+                .frame(height: 72)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(cardStroke)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("未来十二小时气温趋势")
+    }
+
+    private func windCard(_ weather: WeatherSnapshot) -> some View {
+        metricCard(title: "风向风速", icon: "wind") {
+            HStack(spacing: 10) {
+                compass(degrees: weather.current.windDirection10m)
+                    .frame(width: 66, height: 66)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(String(format: "%.0f", weather.current.windSpeed10m))
+                        .font(NumericType.display(28))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("km/h")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Theme.textTertiary)
+                    Text("\(WeatherVisuals.windDirection(weather.current.windDirection10m))风")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.textSecondary)
+                        .padding(.top, 3)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "风速 \(Int(weather.current.windSpeed10m.rounded())) 公里每小时，\(WeatherVisuals.windDirection(weather.current.windDirection10m))风"
+        )
+    }
+
+    private func compass(degrees: Double) -> some View {
+        ZStack {
+            Circle()
+                .fill(Color(red: 0xF1 / 255, green: 0xF6 / 255, blue: 0xFB / 255))
+            Circle()
+                .stroke(Color.black.opacity(0.05), lineWidth: 1)
+
+            ForEach(0..<12, id: \.self) { index in
+                Capsule()
+                    .fill(Color.black.opacity(index % 3 == 0 ? 0.20 : 0.08))
+                    .frame(width: index % 3 == 0 ? 1.5 : 1, height: index % 3 == 0 ? 5 : 3.5)
+                    .offset(y: -26)
+                    .rotationEffect(.degrees(Double(index) * 30))
+            }
+
+            Text("北")
+                .font(.system(size: 7.5, weight: .semibold))
+                .foregroundStyle(Theme.textTertiary)
+                .offset(y: -17)
+
+            ZStack {
+                Capsule()
+                    .fill(Theme.textPrimary)
+                    .frame(width: 2.5, height: 20)
+                    .offset(y: -10)
+                Circle()
+                    .fill(Theme.textPrimary)
+                    .frame(width: 4.5, height: 4.5)
+                    .offset(y: -20)
+            }
+            .rotationEffect(.degrees(degrees))
+
+            Circle()
+                .fill(Color.white)
+                .overlay(Circle().stroke(Theme.textPrimary, lineWidth: 1.5))
+                .frame(width: 6, height: 6)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func humidityCard(_ weather: WeatherSnapshot) -> some View {
+        let humidity = weather.current.relativeHumidity2m
+        return metricCard(title: "相对湿度", icon: "humidity.fill") {
+            HStack(alignment: .bottom, spacing: 12) {
+                ZStack(alignment: .bottom) {
+                    Capsule()
+                        .fill(Color(red: 0xEC / 255, green: 0xF4 / 255, blue: 0xFB / 255))
+                        .frame(width: 24, height: 64)
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0x9C / 255, green: 0xCC / 255, blue: 0xEA / 255),
+                                    Color(red: 0x5B / 255, green: 0xA4 / 255, blue: 0xD4 / 255)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .frame(width: 24, height: max(8, 64 * min(1, humidity / 100)))
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(Int(humidity.rounded()))%")
+                        .font(NumericType.display(28))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text(humidityNote(humidity))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                .padding(.bottom, 2)
+
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func humidityNote(_ value: Double) -> String {
+        if value >= 75 { return "潮湿" }
+        if value >= 40 { return "舒适" }
+        return "干燥"
+    }
+
+    private var airQualityCard: some View {
+        metricCard(title: "空气质量", icon: "aqi.medium") {
+            if let aqi = airQuality?.current.usAqi {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text("\(aqi)")
+                            .font(NumericType.display(28))
+                            .foregroundStyle(Theme.textPrimary)
+                        Text("US AQI")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                    Text(AirQualityVisuals.level(aqi))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(AirQualityVisuals.color(aqi))
+                    aqiBar(aqi)
+                        .padding(.top, 1)
+                }
+            } else if isLoadingAirQuality {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("正在获取")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.textTertiary)
+                }
+                .frame(height: 64, alignment: .center)
+            } else {
+                HStack(spacing: 7) {
+                    Image(systemName: "aqi.medium")
+                        .font(.system(size: 18, weight: .light))
+                    Text(airQualityLoadFailed ? "暂无数据" : "等待定位")
+                        .font(.system(size: 11.5))
+                }
+                .foregroundStyle(Theme.textTertiary)
+                .frame(height: 64, alignment: .center)
+            }
+        }
+    }
+
+    private func aqiBar(_ aqi: Int) -> some View {
+        GeometryReader { geo in
+            let ratio = min(1, max(0, Double(aqi) / 300))
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.49, green: 0.85, blue: 0.66),
+                                Color(red: 0.91, green: 0.78, blue: 0.42),
+                                Color(red: 0.89, green: 0.60, blue: 0.29),
+                                Color(red: 0.79, green: 0.16, blue: 0.12)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(height: 5)
+                    .opacity(0.85)
+
+                Circle()
+                    .fill(Color.white)
+                    .overlay(Circle().stroke(Theme.textPrimary, lineWidth: 1.4))
+                    .frame(width: 8, height: 8)
+                    .offset(x: max(0, min(geo.size.width - 8, geo.size.width * ratio - 4)))
+            }
+        }
+        .frame(height: 9)
+        .accessibilityHidden(true)
+    }
+
+    private func cloudCard(_ value: Double) -> some View {
+        let cover = min(100, max(0, value))
+        return metricCard(title: "云量", icon: "cloud.fill") {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .stroke(Color.black.opacity(0.06), lineWidth: 7)
+                    Circle()
+                        .trim(from: 0, to: cover / 100)
+                        .stroke(
+                            Color(red: 0.55, green: 0.62, blue: 0.72),
+                            style: StrokeStyle(lineWidth: 7, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                    Text("\(Int(cover.rounded()))%")
+                        .font(NumericType.display(12))
+                        .foregroundStyle(Theme.textPrimary)
+                }
+                .frame(width: 62, height: 62)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(cloudNote(cover))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("云层覆盖")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.textTertiary)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func cloudNote(_ value: Double) -> String {
+        if value < 10 { return "晴朗" }
+        if value < 40 { return "少云" }
+        if value < 80 { return "多云" }
+        return "阴天"
+    }
+
+    private func precipitationCard(_ weather: WeatherSnapshot) -> some View {
+        let amount = weather.current.precipitation ?? 0
+        let nextTwo = hourly.prefix(2).compactMap(\.pop).max()
+        let note: String
+        if amount > 0 {
+            note = "正在降水，注意路面湿滑"
+        } else if let nextTwo, nextTwo > 0 {
+            note = "2 小时内降水概率 \(nextTwo)%"
+        } else {
+            note = "至少 2 小时内没有降水"
+        }
+
+        return metricCard(title: "降水量", icon: "drop.fill") {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(String(format: "%.1f", amount))
+                        .font(NumericType.display(28))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("mm")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.textTertiary)
+                }
+                Text(note)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func visibilityCard(_ meters: Double) -> some View {
+        let km = meters / 1000
+        return metricCard(title: "能见度", icon: "eye.fill") {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(String(format: "%.1f", km))
+                        .font(NumericType.display(28))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("km")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.textTertiary)
+                    Spacer(minLength: 0)
+                    Text(km >= 10 ? "通透" : (km >= 4 ? "一般" : "较差"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.black.opacity(0.06))
+                            .frame(height: 6)
+                        Capsule()
+                            .fill(Theme.textPrimary.opacity(0.72))
+                            .frame(width: max(8, geo.size.width * min(1, km / 20)), height: 6)
+                    }
+                }
+                .frame(height: 6)
+            }
+        }
+    }
+
+    private func pressureCard(_ value: Double) -> some View {
+        let ratio = min(1, max(0, (value - 960) / 100))
+        return metricCard(title: "气压", icon: "gauge.medium") {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text("\(Int(value.rounded()))")
+                        .font(NumericType.display(28))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("hPa")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.textTertiary)
+                }
+
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.black.opacity(0.06))
+                            .frame(height: 6)
+                        Circle()
+                            .fill(Theme.textPrimary)
+                            .frame(width: 7, height: 7)
+                            .offset(x: max(0, min(geo.size.width - 7, geo.size.width * ratio - 3.5)))
+                    }
+                }
+                .frame(height: 7)
+
+                HStack {
+                    Text("960")
+                    Spacer()
+                    Text("1060")
+                }
+                .font(NumericType.display(9))
+                .foregroundStyle(Theme.textTertiary)
+            }
+        }
+    }
+
+    private func dewPointCard(_ value: Double) -> some View {
+        metricCard(title: "露点温度", icon: "thermometer.low") {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(Int(value.rounded()))°")
+                    .font(NumericType.display(28))
+                    .foregroundStyle(Theme.textPrimary)
+                Text(dewNote(value))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        }
+    }
+
+    private func dewNote(_ value: Double) -> String {
+        if value >= 20 { return "闷热黏腻" }
+        if value >= 14 { return "体感偏湿" }
+        if value >= 8 { return "体感舒适" }
+        return "干爽"
+    }
+
+    private func uvCard(_ value: Double) -> some View {
+        let ratio = min(1, max(0, value / 11))
+        return metricCard(title: "紫外线", icon: "sun.max.fill") {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(String(format: "%.0f", value))
+                        .font(NumericType.display(28))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text(uvNote(value))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.49, green: 0.85, blue: 0.66),
+                                        Color(red: 0.95, green: 0.80, blue: 0.30),
+                                        Color(red: 0.85, green: 0.35, blue: 0.30)
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(height: 6)
+                            .opacity(0.85)
+                        Circle()
+                            .fill(Color.white)
+                            .overlay(Circle().stroke(Theme.textPrimary, lineWidth: 1.4))
+                            .frame(width: 8, height: 8)
+                            .offset(x: max(0, min(geo.size.width - 8, geo.size.width * ratio - 4)))
+                    }
+                }
+                .frame(height: 8)
+            }
+        }
+    }
+
+    private func uvNote(_ value: Double) -> String {
+        switch value {
+        case ..<3: return "弱"
+        case ..<6: return "中等"
+        case ..<8: return "较强"
+        case ..<11: return "很强"
+        default: return "极强"
+        }
+    }
+
+    private func sunCard(sunrise: String, sunset: String) -> some View {
+        return metricCard(title: "日出日落", icon: "sun.horizon.fill") {
+            VStack(alignment: .leading, spacing: 6) {
+                GeometryReader { geo in
+                    let width = geo.size.width
+                    let height = geo.size.height
+                    let radius = min(width / 2 - 4, height - 4)
+                    let center = CGPoint(x: width / 2, y: height - 2)
+                    let arc = Path { path in
+                        path.addArc(
+                            center: center,
+                            radius: radius,
+                            startAngle: .degrees(180),
+                            endAngle: .degrees(360),
+                            clockwise: false
+                        )
+                    }
+                    arc.stroke(
+                        Color.black.opacity(0.14),
+                        style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [3, 3])
+                    )
+                    if let progress = dayProgress {
+                        let angle = Double.pi * (1 + progress)
+                        Circle()
+                            .fill(Color(red: 0.96, green: 0.74, blue: 0.24))
+                            .frame(width: 7, height: 7)
+                            .position(
+                                x: center.x + radius * cos(angle),
+                                y: center.y + radius * sin(angle)
+                            )
+                    }
+                }
+                .frame(height: 46)
+
+                HStack {
+                    Text(WeatherVisuals.time(sunrise))
+                    Spacer()
+                    Text(WeatherVisuals.time(sunset))
+                }
+                .font(NumericType.display(10.5))
+                .foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("日出 \(WeatherVisuals.time(sunrise))，日落 \(WeatherVisuals.time(sunset))")
+    }
+
+    private var dayProgress: Double? {
+        guard let weather,
+              let rise = weather.daily.sunrise.first,
+              let set = weather.daily.sunset.first,
+              let riseMin = minuteOfDay(rise),
+              let setMin = minuteOfDay(set),
+              setMin > riseMin
+        else { return nil }
+        let now = Calendar.current.dateComponents([.hour, .minute], from: Date())
+        let nowMin = (now.hour ?? 0) * 60 + (now.minute ?? 0)
+        return min(1, max(0, Double(nowMin - riseMin) / Double(setMin - riseMin)))
+    }
+
+    private func minuteOfDay(_ iso: String) -> Int? {
+        let clock = WeatherVisuals.time(iso)
+        let parts = clock.split(separator: ":")
+        guard parts.count == 2,
+              let hour = Int(parts[0]),
+              let minute = Int(parts[1])
+        else { return nil }
+        return hour * 60 + minute
+    }
+
+    // MARK: 预警 / 逐小时
+
+    private func warningCard(_ warning: WeatherWarning) -> some View {
+        let canExpand = warning.text.count > 60
+        let body = VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                Text("气象预警")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(Theme.danger)
+
+            Text(warning.title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Theme.textPrimary)
+
+            if !warning.text.isEmpty {
+                Text(warning.text)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineSpacing(2)
+                    .lineLimit(isWarningExpanded ? nil : 3)
+                    .multilineTextAlignment(.leading)
+                if canExpand {
+                    HStack(spacing: 3) {
+                        Text(isWarningExpanded ? "收起" : "查看全文")
+                        Image(systemName: isWarningExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 8, weight: .bold))
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.danger)
+                    .padding(.top, 2)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+
+        return Group {
+            if canExpand {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isWarningExpanded.toggle()
+                    }
+                } label: {
+                    body.contentShape(Rectangle())
+                }
+                .buttonStyle(CardPressStyle(scale: 0.98))
+            } else {
+                body
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            Color(red: 0xFF / 255, green: 0xF6 / 255, blue: 0xEC / 255),
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+        )
+    }
+
+    private var hourlyCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 5) {
+                Image(systemName: "clock")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("逐小时预报")
+                    .font(.system(size: 12, weight: .medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Theme.textSecondary)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(hourly) { hour in
+                        let hourStyle = WeatherVisuals.style(
+                            for: hour.openMeteoCode,
+                            isNight: WeatherVisuals.isNight(iso: hour.time)
+                        )
+                        VStack(spacing: 7) {
+                            Text(hourLabel(hour.time))
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.textSecondary)
+                            Image(systemName: hourStyle.icon)
+                                .font(.system(size: 18, weight: .light))
+                                .symbolRenderingMode(.hierarchical)
+                                .foregroundStyle(hourStyle.tint)
+                                .frame(height: 24)
+                            Text("\(Int(hour.temp.rounded()))°")
+                                .font(NumericType.display(13))
+                                .foregroundStyle(Theme.textPrimary)
+                            HStack(spacing: 1) {
+                                if let pop = hour.pop, pop > 0 {
+                                    Image(systemName: "drop.fill")
+                                        .font(.system(size: 8))
+                                    Text("\(pop)%")
+                                        .font(.system(size: 11))
+                                }
+                            }
+                            .foregroundStyle(Theme.textSecondary)
+                            .frame(height: 14)
+                        }
+                        .frame(width: 54)
+                    }
+                }
+            }
+            .overlay(alignment: .trailing) {
+                LinearGradient(
+                    colors: [Color.white.opacity(0), Color.white],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: 24)
+                .allowsHitTesting(false)
+            }
+        }
+        .padding(14)
+        .background(cardFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(cardStroke)
+    }
+
+    // MARK: 曲线
+
+    private func curvePoints(_ temps: [Double], size: CGSize) -> [CGPoint] {
+        guard let low = temps.min(), let high = temps.max(), temps.count > 1 else { return [] }
+        let span = max(high - low, 1)
+        let usableWidth = max(1, size.width - 8)
+        let top: CGFloat = 8
+        let bottom = max(top + 1, size.height - 4)
+        return temps.enumerated().map { index, temp in
+            let x = 4 + CGFloat(index) / CGFloat(temps.count - 1) * usableWidth
+            let y = top + (1 - CGFloat((temp - low) / span)) * (bottom - top)
+            return CGPoint(x: x, y: y)
+        }
+    }
+
+    private func linePath(_ points: [CGPoint]) -> Path {
+        var path = Path()
+        guard points.count > 1 else {
+            if let first = points.first { path.move(to: first) }
+            return path
+        }
+        let count = points.count
+        let step = points[1].x - points[0].x
+        guard step > 0 else {
+            path.move(to: points[0])
+            path.addLine(to: points[count - 1])
+            return path
+        }
+
+        var second = [CGFloat](repeating: 0, count: count)
+        if count > 2 {
+            var upper = [CGFloat](repeating: 1, count: count)
+            var rhs = [CGFloat](repeating: 0, count: count)
+            for index in 1..<(count - 1) {
+                let ddy = points[index + 1].y - 2 * points[index].y + points[index - 1].y
+                rhs[index] = 6 * ddy / (step * step)
+            }
+            for index in 1..<(count - 1) {
+                let factor = 1 / (4 - (index == 1 ? 0 : upper[index - 1]))
+                upper[index] = factor
+                rhs[index] = (rhs[index] - (index == 1 ? 0 : rhs[index - 1])) * factor
+            }
+            for index in stride(from: count - 2, through: 1, by: -1) {
+                second[index] = rhs[index] - upper[index] * second[index + 1]
+            }
+        }
+
+        path.move(to: points[0])
+        for index in 0..<(count - 1) {
+            let start = points[index]
+            let end = points[index + 1]
+            let slope = (end.y - start.y) / step
+            let startSlope = slope - step * (2 * second[index] + second[index + 1]) / 6
+            let endSlope = slope + step * (second[index] + 2 * second[index + 1]) / 6
+            let control1 = CGPoint(x: start.x + step / 3, y: start.y + step / 3 * startSlope)
+            let control2 = CGPoint(x: end.x - step / 3, y: end.y - step / 3 * endSlope)
+            path.addCurve(to: end, control1: control1, control2: control2)
+        }
+        return path
+    }
+
+    private func areaPath(_ points: [CGPoint], baseline: CGFloat) -> Path {
+        var path = linePath(points)
+        guard let first = points.first, let last = points.last else { return path }
+        path.addLine(to: CGPoint(x: last.x, y: baseline))
+        path.addLine(to: CGPoint(x: first.x, y: baseline))
+        path.closeSubpath()
+        return path
+    }
+
+    private func loadAirQuality() async {
+        guard weather != nil, let coordinate else {
+            airQualityLoadFailed = false
+            return
+        }
+        guard airQuality?.current.usAqi == nil else { return }
+        isLoadingAirQuality = true
+        airQualityLoadFailed = false
+        defer { isLoadingAirQuality = false }
+        airQuality = try? await AirQualityService.fetch(
+            lat: coordinate.latitude,
+            lng: coordinate.longitude
+        )
+        airQualityLoadFailed = airQuality?.current.usAqi == nil
     }
 
     private func hourLabel(_ raw: String) -> String {
@@ -2033,13 +3636,13 @@ private struct TrafficEstimateSheet: View {
                 Text("路况预估")
                     // 与同页天气/油价/车辆照片弹窗同一档 22pt 粗体：
                     // 17pt 的标题在同一组底部面板里明显偏小。
-                    .font(.system(size: 22, weight: .bold))
+                    .font(.system(size: 17, weight: .bold))
                 Spacer()
                 Button { dismiss() } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 48, height: 48)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(IconPressStyle())
@@ -2054,8 +3657,8 @@ private struct TrafficEstimateSheet: View {
                         .trim(from: 0, to: progress)
                         .stroke(color, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                    // 畅通时 progress = 1，圆环是一个完整空圈，看起来像没加载出来；
-                    // 首页通栏用的是「圆环 + 道路图标」，弹窗里补上同一个图标。
+                    // 畅通时 progress = 1 是整圈实色；弹窗保留道路图标，
+                    // 和首页只看环形的轻量表达拉开信息层级。
                     Image(systemName: "road.lanes")
                         .font(.system(size: 18))
                         .foregroundStyle(color)
@@ -2076,12 +3679,12 @@ private struct TrafficEstimateSheet: View {
             .padding(.top, 10)
             .padding(.bottom, 20)
 
-            trafficRow("常见高峰", "07:00–09:00 · 17:00–19:00")
-            Divider()
-            // 两行的值必须同构：一行是时段、另一行是「时段 + 判定」，读起来像
-            // 漏掉了早高峰的判定；而且「可能缓行」与顶部的确定结论「缓行」互相打架。
-            trafficRow("午间", "11:00–13:00")
-            Divider()
+            // 两行都只展示时段，避免一行带判定、另一行不带造成信息层级不对等。
+            // 用行距而不是横线分组，避免弹窗里出现两条装饰性分隔线。
+            VStack(spacing: 4) {
+                trafficRow("常见高峰", "07:00–09:00  17:00–19:00")
+                trafficRow("午间", "11:00–13:00")
+            }
 
             Text(advice)
                 .font(.system(size: 13))
@@ -2125,6 +3728,101 @@ private struct TrafficEstimateSheet: View {
 }
 
 // MARK: - 油价(本次出发)
+
+/// 首页调试样本：只在 -garagesample 启动时提供首帧数据。
+private struct WeatherCurveData {
+    let temps: [Double]
+    let currentIndex: Int
+}
+
+enum GaragePreviewData {
+    static var isActive: Bool {
+        LaunchArguments.all.contains("-garagesample")
+    }
+
+    static let province = "北京市"
+    static let city = "北京市"
+    /// 天安门附近：调试样本的地图中心与定位点。
+    static let coordinate = CLLocationCoordinate2D(latitude: 39.9042, longitude: 116.4074)
+
+    static var nearby: NearbyActivitySnapshot? {
+        guard isActive else { return nil }
+        return NearbyActivitySnapshot(
+            regions: [
+                NearbyActivityRegion(
+                    region: "北京市",
+                    province: "北京市",
+                    city: "北京市",
+                    riderCount: 6,
+                    coverImageURL: nil,
+                    recentCheckin: true,
+                    recentCheckinAt: nil
+                ),
+                NearbyActivityRegion(
+                    region: "怀柔区",
+                    province: "北京市",
+                    city: "怀柔区",
+                    riderCount: 3,
+                    coverImageURL: nil,
+                    recentCheckin: false,
+                    recentCheckinAt: nil
+                )
+            ],
+            freshSeconds: 120
+        )
+    }
+
+    static var weather: WeatherSnapshot? {
+        guard isActive else { return nil }
+        let hourly = Array(10...21).enumerated().map { offset, hour in
+            HourlyForecast(
+                id: "sample-\(hour)",
+                time: String(format: "2026-12-01T%02d:00", hour),
+                temp: [23.0, 24.2, 25.0, 24.4, 23.2, 22.6, 21.8, 20.9, 20.1, 19.6, 19.1, 18.7][offset],
+                icon: "",
+                text: "",
+                pop: [0, 0, 0, 10, 20, 5, 0, 0, 0, 0, 0, 0][offset],
+                weatherCode: hour < 17 ? 1 : 2
+            )
+        }
+        var snapshot = WeatherSnapshot(
+            current: .init(
+                temperature2m: 23,
+                relativeHumidity2m: 45,
+                apparentTemperature: 23,
+                weatherCode: 1,
+                windSpeed10m: 8,
+                windDirection10m: 90,
+                cloudCover: 18,
+                precipitation: 0,
+                visibility: 22000,
+                surfacePressure: 1016,
+                dewPoint: 10,
+                uvIndex: 3.2,
+                isDay: 1
+            ),
+            daily: .init(
+                sunrise: ["2026-12-01T07:14"],
+                sunset: ["2026-12-01T16:54"]
+            ),
+            hourly: hourly,
+            pastHourly: [
+                .init(id: "sample-p0", time: "2026-12-01T06:00", temp: 19.8, icon: "", text: "", pop: nil, weatherCode: 1),
+                .init(id: "sample-p1", time: "2026-12-01T07:00", temp: 19.2, icon: "", text: "", pop: nil, weatherCode: 1),
+                .init(id: "sample-p2", time: "2026-12-01T08:00", temp: 19.5, icon: "", text: "", pop: nil, weatherCode: 1),
+                .init(id: "sample-p3", time: "2026-12-01T09:00", temp: 21.0, icon: "", text: "", pop: nil, weatherCode: 1)
+            ]
+        )
+        snapshot.source = "open-meteo"
+        snapshot.placeText = "晴"
+        return snapshot
+    }
+
+    static var fuel: FuelQuote? {
+        guard isActive else { return nil }
+        return FuelQuote(province: "北京", p92: 7.86, p95: 8.12, p98: 8.94)
+    }
+}
 
 struct FuelQuote: Equatable {
     let province: String
@@ -2215,30 +3913,43 @@ extension PlaceNameService {
     private struct BCResponse: Decodable {
         let principalSubdivision: String?
         let city: String?
+        let locality: String?
     }
 
-    /// 当前位置 → 省级行政区(广东省 / 上海市 …)
+    /// 当前位置 → 省 + 市(广东省·广州市 / 北京市·北京市 …)
     /// 系统 CLGeocoder 偶尔在模拟器/弱网下返回空，再用 BigDataCloud 兜底
-    static func province(for location: CLLocation) async -> String? {
+    static func provinceCity(for location: CLLocation) async -> (province: String?, city: String?) {
+        var province: String?
+        var city: String?
         if let place = await GeocodingService.firstPlacemark(for: location),
            let area = place.administrativeArea,
            !area.isEmpty {
-            return area
+            province = area
+            city = place.locality ?? place.subAdministrativeArea
+        }
+        if province != nil, city != nil {
+            return (province, city)
         }
 
         let lat = location.coordinate.latitude
         let lon = location.coordinate.longitude
         guard let url = URL(string: "https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=\(lat)&longitude=\(lon)&localityLanguage=zh") else {
-            return nil
+            return (province, city)
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 6
         guard let (data, _) = try? await URLSession.shared.data(for: request),
               let response = try? JSONDecoder().decode(BCResponse.self, from: data) else {
-            return nil
+            return (province, city)
         }
-        if let area = response.principalSubdivision, !area.isEmpty { return area }
-        return response.city
+        if province == nil, let area = response.principalSubdivision, !area.isEmpty {
+            province = area
+        }
+        if city == nil {
+            city = [response.city, response.locality].compactMap { $0 }
+                .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        }
+        return (province, city)
     }
 }
 
@@ -2539,6 +4250,386 @@ private struct GlassCard: ViewModifier {
 extension View {
     fileprivate func glassCard(_ radius: CGFloat) -> some View {
         modifier(GlassCard(radius: radius))
+    }
+}
+
+/// MapKit 的原生图层不吃 clipShape / mask：用同色遮罩盖掉圆角外的部分。
+/// 首页地图卡只圆上方两角，底边与隐私开关之间保持平直。
+private struct NearbyMapCornerCover: View {
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        Rectangle()
+            .fill(Color.white)
+            .mask {
+                Rectangle()
+                    .overlay {
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: cornerRadius,
+                            bottomLeadingRadius: 0,
+                            bottomTrailingRadius: 0,
+                            topTrailingRadius: cornerRadius,
+                            style: .continuous
+                        )
+                        .blendMode(.destinationOut)
+                    }
+                    .compositingGroup()
+            }
+            .allowsHitTesting(false)
+    }
+}
+
+// MARK: - 全屏附近骑行动态地图
+
+/// 从首页缩略图进入的全屏地图：可缩放、拖动、切图层。
+/// 仍然只展示自己的位置和片区聚合人数，不出现其他骑手的头像、坐标或精确距离。
+private struct NearbyActivityMapScreen: View {
+    let regions: [NearbyActivityRegion]
+    let coordinate: CLLocationCoordinate2D?
+    let placeText: String
+    @Binding var layerRawValue: String
+    let onOpenRegion: (NearbyActivityRegion) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var camera: MapCameraPosition = .automatic
+    @State private var centeredOnce = false
+
+    private var layer: NearbyMapLayer {
+        NearbyMapLayer(rawValue: layerRawValue) ?? .monochrome
+    }
+
+    private var totalRiders: Int {
+        regions.reduce(0) { $0 + $1.riderCount }
+    }
+
+    var body: some View {
+        ZStack {
+            mapContent
+
+            VStack(spacing: 12) {
+                topBar
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+
+            VStack(spacing: 10) {
+                Spacer(minLength: 0)
+                if coordinate != nil {
+                    HStack {
+                        Spacer()
+                        recenterButton
+                    }
+                    .padding(.horizontal, 16)
+                }
+                bottomPanel
+            }
+            .padding(.bottom, 10)
+        }
+        .background(Color.white)
+        .onAppear(perform: centerCameraIfNeeded)
+    }
+
+    @ViewBuilder
+    private var mapContent: some View {
+        if let coordinate {
+            Map(position: $camera) {
+                Annotation("", coordinate: coordinate, anchor: .center) {
+                    selfMarker
+                }
+            }
+            .mapStyle(layer.mapStyle)
+            .saturation(layer == .monochrome ? 0 : 1)
+            .id(layer)
+            .mapControlVisibility(.hidden)
+            .accessibilityLabel("\(placeText)附近骑行动态地图")
+            .ignoresSafeArea()
+        } else {
+            ZStack {
+                LinearGradient(
+                    colors: [Color(red: 0.94, green: 0.96, blue: 0.94),
+                             Color(red: 0.97, green: 0.97, blue: 0.95)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                VStack(spacing: 10) {
+                    Image(systemName: "location.slash")
+                        .font(.system(size: 26, weight: .medium))
+                    Text("开启定位后，才能查看附近地图")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text(placeText)
+                        .font(.system(size: 12))
+                }
+                .foregroundStyle(Theme.textTertiary)
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    private var topBar: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Button {
+                    Haptics.selection()
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .frame(width: 40, height: 40)
+                        .background(Color.white.opacity(0.96))
+                        .clipShape(Circle())
+                        .overlay(Circle().strokeBorder(Color.black.opacity(0.06), lineWidth: 0.5))
+                        .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 3)
+                }
+                .buttonStyle(IconPressStyle(pressedOpacity: 0.72))
+                .accessibilityLabel("关闭地图")
+
+                Spacer(minLength: 0)
+
+                layerMenu
+            }
+
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("附近骑行动态")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(Theme.textPrimary)
+                    HStack(spacing: 4) {
+                        Image(systemName: "location.fill")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text(placeText)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Theme.textSecondary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Color.white.opacity(0.96))
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.black.opacity(0.05), lineWidth: 0.5)
+                )
+                .shadow(color: Color.black.opacity(0.12), radius: 10, x: 0, y: 4)
+
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private var layerMenu: some View {
+        Menu {
+            ForEach(NearbyMapLayer.allCases) { option in
+                Button {
+                    guard option != layer else { return }
+                    Haptics.selection()
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        layerRawValue = option.rawValue
+                    }
+                } label: {
+                    Label(
+                        option.title,
+                        systemImage: option == layer ? "checkmark" : option.icon
+                    )
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "square.3.layers.3d")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(layer.title)
+                    .font(.system(size: 12, weight: .semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .foregroundStyle(Theme.textPrimary)
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+            .background(Color.white.opacity(0.96))
+            .clipShape(Capsule())
+            .overlay(Capsule().strokeBorder(Color.black.opacity(0.06), lineWidth: 0.5))
+            .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 3)
+        }
+        .accessibilityLabel("地图图层")
+        .accessibilityValue(layer.title)
+        .accessibilityHint("切换黑白、标准或卫星地图")
+    }
+
+    private var recenterButton: some View {
+        Button {
+            Haptics.selection()
+            centerCamera(animated: true)
+        } label: {
+            Image(systemName: "location.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Theme.textPrimary)
+                .frame(width: 40, height: 40)
+                .background(Color.white.opacity(0.96))
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(Color.black.opacity(0.06), lineWidth: 0.5))
+                .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 3)
+        }
+        .buttonStyle(IconPressStyle(pressedOpacity: 0.72))
+        .accessibilityLabel("回到我的位置")
+    }
+
+    private var bottomPanel: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(totalRiders)")
+                    .font(NumericType.display(28, bold: true))
+                    .foregroundStyle(Theme.textPrimary)
+                Text("位摩友正在附近骑行")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.textSecondary)
+                Spacer(minLength: 0)
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(Theme.success)
+                        .frame(width: 6, height: 6)
+                    Text("仅骑行中")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+
+            if regions.isEmpty {
+                Text("暂时没有在骑的摩友")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.textTertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 14)
+                    .padding(.bottom, 4)
+            } else {
+                Rectangle()
+                    .fill(Theme.hairline)
+                    .frame(height: 1)
+                    .padding(.vertical, 10)
+
+                VStack(spacing: 2) {
+                    ForEach(regions.prefix(3)) { region in
+                        regionRow(region)
+                    }
+                }
+            }
+
+            HStack(spacing: 5) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 8.5, weight: .semibold))
+                Text("仅展示片区聚合人数，不展示身份、坐标与精确距离")
+                    .font(.system(size: 10))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(Theme.textTertiary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 8)
+        }
+        .padding(16)
+        .background(Color.white.opacity(0.97))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.black.opacity(0.06), lineWidth: 0.5)
+        )
+        .shadow(color: Color.black.opacity(0.16), radius: 18, x: 0, y: 8)
+        .padding(.horizontal, 16)
+    }
+
+    private func regionRow(_ region: NearbyActivityRegion) -> some View {
+        Button {
+            Haptics.selection()
+            onOpenRegion(region)
+        } label: {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(Theme.success)
+                    .frame(width: 7, height: 7)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(regionTitle(region.region))
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Theme.textPrimary)
+                        Text("\(region.riderCount) 位在骑")
+                            .font(NumericType.display(11.5, bold: false))
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    if region.recentCheckin {
+                        Text("刚刚有人完成打卡")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 3) {
+                    Text("路线")
+                        .font(.system(size: 11.5, weight: .medium))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                .foregroundStyle(Theme.textTertiary)
+            }
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(regionTitle(region.region))，\(region.riderCount) 位摩友正在骑行")
+        .accessibilityHint("打开该片区的路线合集")
+    }
+
+    private var selfMarker: some View {
+        ZStack {
+            Circle()
+                .fill(Color(red: 0.04, green: 0.52, blue: 1.0).opacity(0.18))
+                .frame(width: 46, height: 46)
+            Circle()
+                .fill(Color.white)
+                .frame(width: 24, height: 24)
+                .shadow(color: Color.black.opacity(0.20), radius: 5, x: 0, y: 2)
+            Circle()
+                .fill(Color(red: 0.04, green: 0.52, blue: 1.0))
+                .frame(width: 14, height: 14)
+        }
+        .accessibilityLabel("你的位置")
+    }
+
+    private func centerCameraIfNeeded() {
+        guard !centeredOnce else { return }
+        centeredOnce = true
+        centerCamera(animated: false)
+    }
+
+    private func centerCamera(animated: Bool) {
+        guard let coordinate else { return }
+        let position = MapCameraPosition.region(MKCoordinateRegion(
+            center: coordinate,
+            span: MKCoordinateSpan(latitudeDelta: 0.12, longitudeDelta: 0.12)
+        ))
+        if animated {
+            withAnimation(.easeInOut(duration: 0.35)) {
+                camera = position
+            }
+        } else {
+            camera = position
+        }
+    }
+
+    private func regionTitle(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let suffixes = ["特别行政区", "维吾尔自治区", "壮族自治区", "回族自治区",
+                        "自治区", "自治州", "自治县", "地区", "盟", "省", "市", "区", "县"]
+        for suffix in suffixes where text.hasSuffix(suffix) {
+            text = String(text.dropLast(suffix.count))
+            break
+        }
+        if let range = text.range(of: "(?:[\\u4e00-\\u9fa5]{1,3}族)+$", options: .regularExpression) {
+            text.removeSubrange(range)
+        }
+        guard !text.isEmpty else { return raw }
+        return text.hasSuffix("片区") ? text : text + "片区"
     }
 }
 

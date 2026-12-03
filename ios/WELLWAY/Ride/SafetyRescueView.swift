@@ -17,6 +17,7 @@ struct SafetyRescueView: View {
     @State private var showIncidentReport = false
     @State private var nearbyState: NearbyState = .idle
     @State private var isScrolled = false
+    @State private var notesExpanded = false
     private var screenAppearance: ScreenAppearance { .shared }
 
     private static let nearbySearchRadius: CLLocationDistance = 8_000
@@ -104,7 +105,7 @@ struct SafetyRescueView: View {
     }
 
     private var debugNearbyState: NearbyState? {
-        let arguments = ProcessInfo.processInfo.arguments
+        let arguments = LaunchArguments.all
         if arguments.contains("-sossearchloading") { return .loading }
         if arguments.contains("-sossearchempty") { return .empty }
         if arguments.contains("-sossearchfailed") { return .failed }
@@ -145,21 +146,13 @@ struct SafetyRescueView: View {
                     sectionTitle("紧急电话", top: 26)
 
                     VStack(spacing: 0) {
-                        ForEach(Array(emergencyLines.enumerated()), id: \.element.id) { index, line in
+                        ForEach(emergencyLines) { line in
                             emergencyRow(line)
-                            if index < emergencyLines.count - 1 {
-                                Rectangle()
-                                    .fill(Theme.separator)
-                                    .frame(height: 1)
-                            }
                         }
                     }
-                    .overlay(alignment: .top) {
-                        Rectangle().fill(Theme.separator).frame(height: 1)
-                    }
-                    .overlay(alignment: .bottom) {
-                        Rectangle().fill(Theme.separator).frame(height: 1)
-                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 4)
+                    .wellwayBandCard()
 
                     sectionTitle("我的位置", top: 28)
                     locationBlock
@@ -171,12 +164,28 @@ struct SafetyRescueView: View {
                     incidentEntry
 
                     sectionTitle("重要说明", top: 28)
-                    Text("附近救援点来自系统地图搜索，仅作导航参考；是否接诊或受理请以现场为准。本页不会自动报警，也不会自动通知任何人，不提供救援调度。紧急情况请先确保自身安全，再拨打上方电话。分享位置只会打开系统分享面板，发送对象由你决定。")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.textSecondary)
-                        .lineSpacing(4)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("附近救援点来自系统地图搜索，仅作导航参考；是否接诊或受理请以现场为准。本页不会自动报警，也不会自动通知任何人，不提供救援调度。紧急情况请先确保自身安全，再拨打上方电话。分享位置只会打开系统分享面板，发送对象由你决定。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineSpacing(3)
+                            .lineLimit(notesExpanded ? nil : 3)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) { notesExpanded.toggle() }
+                        } label: {
+                            Text(notesExpanded ? "收起" : "展开全部")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Theme.ink)
+                                // 32pt 高在真机上容易点空，补到 44pt 最小点击高度。
+                                .frame(minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(IconPressStyle(pressedOpacity: 0.55))
+                        .accessibilityLabel(notesExpanded ? "收起重要说明" : "展开重要说明")
+                    }
+                    .padding(14)
+                    .wellwayBandCard()
 
                     Color.clear.frame(height: 28)
                 }
@@ -237,8 +246,7 @@ struct SafetyRescueView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(line.number)
-                            .font(.system(size: 22, weight: .bold, design: .rounded))
-                            .monospacedDigit()
+                            .font(NumericType.display(22))
                             .foregroundStyle(Theme.textPrimary)
                         Text(line.title)
                             .font(.system(size: 15, weight: .semibold))
@@ -288,13 +296,8 @@ struct SafetyRescueView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 14)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
+        .padding(14)
+        .wellwayBandCard()
     }
 
     /// 事故记录是“留存”而不是“报警”，因此做成扁平文字行，不与底部「分享我的位置」抢主行动。
@@ -317,15 +320,11 @@ struct SafetyRescueView: View {
                     .foregroundStyle(Theme.chevron)
             }
             .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .padding(.horizontal, 14)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPressStyle())
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
+        .wellwayBandCard()
         .accessibilityHint("打开事故现场记录页，不会自动报警")
     }
 
@@ -351,30 +350,18 @@ struct SafetyRescueView: View {
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-            .overlay(alignment: .top) {
-                Rectangle().fill(Theme.separator).frame(height: 1)
-            }
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(Theme.separator).frame(height: 1)
-            }
+            .padding(14)
+            .wellwayBandCard()
             .accessibilityLabel("正在查找附近医院与派出所")
         case .loaded(let places):
             VStack(spacing: 0) {
-                ForEach(Array(places.enumerated()), id: \.element.id) { index, place in
+                ForEach(places) { place in
                     rescueRow(place)
-                    if index < places.count - 1 {
-                        Rectangle()
-                            .fill(Theme.separator)
-                            .frame(height: 1)
-                    }
                 }
             }
-            .overlay(alignment: .top) {
-                Rectangle().fill(Theme.separator).frame(height: 1)
-            }
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(Theme.separator).frame(height: 1)
-            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 4)
+            .wellwayBandCard()
         case .empty:
             nearbyStatus(
                 icon: "mappin.slash",
@@ -434,12 +421,8 @@ struct SafetyRescueView: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
+        .padding(14)
+        .wellwayBandCard()
     }
 
     private func rescueRow(_ place: RescuePlace) -> some View {
@@ -462,7 +445,7 @@ struct SafetyRescueView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
-                    Text("\(place.kind.title) · \(distanceText(place.distance))")
+                    Text("\(place.kind.title)  \(distanceText(place.distance))")
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.textSecondary)
                 }

@@ -19,6 +19,8 @@ struct RideSummaryView: View {
     /// 徽章弹层是否已经看过:看过之后主按钮改为「完成」,避免反复打开弹层无法结束
     @State private var hasSeenBadge = false
     @State private var sharePayload: SharePayload?
+    @State private var isPreparingShare = false
+    @State private var showEncounter = false
     private var screenAppearance: ScreenAppearance { .shared }
 
     var body: some View {
@@ -45,8 +47,36 @@ struct RideSummaryView: View {
                         }
                         statsCard
                             .motionAppear(delay: 0.16)
-                        checkpointsSection
-                            .motionAppear(delay: 0.24)
+                        if !encounterMoments.isEmpty {
+                            encounterEntryCard
+                                .motionAppear(delay: 0.165)
+                        }
+                        if !gaugeItems.isEmpty {
+                            RideGaugeBand(title: "本次达成", items: gaugeItems)
+                                .motionAppear(delay: 0.17)
+                        }
+                        analysisBands
+                            .motionAppear(delay: 0.18)
+                        if summary.record != nil, hasDistance {
+                            rideDetailCard
+                                .motionAppear(delay: 0.2)
+                            if !summary.speedProfile.isEmpty {
+                                RideSpeedProfileBand(profile: summary.speedProfile)
+                                    .motionAppear(delay: 0.22)
+                            } else if summary.splits.count >= 2 {
+                                RideSplitsBand(splits: summary.splits)
+                                    .motionAppear(delay: 0.22)
+                            }
+                        }
+                        if summary.record != nil, !hasDistance {
+                            zeroTrackCard
+                                .motionAppear(delay: 0.2)
+                        }
+                        // 自由骑行没有打卡点，整块不出现，别留一句「本路线暂无打卡点」。
+                        if !route.isFreeRide {
+                            checkpointsSection
+                                .motionAppear(delay: 0.24)
+                        }
                         Color.clear.frame(height: 16)
                     }
                     .padding(.horizontal, 20)
@@ -76,6 +106,9 @@ struct RideSummaryView: View {
         .animation(.easeOut(duration: 0.2), value: showBadge)
         .sheet(item: $sharePayload) { payload in
             ShareSheet(items: payload.items, fileName: payload.fileName)
+        }
+        .fullScreenCover(isPresented: $showEncounter) {
+            RideEncounterView(route: route, summary: summary)
         }
         .wellwayDialog(
             isPresented: $showLeaveConfirm,
@@ -192,7 +225,7 @@ struct RideSummaryView: View {
         if let start = route.startName, let end = route.endName, !start.isEmpty, !end.isEmpty {
             parts.append("\(start) → \(end)")
         }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: "  ")
     }
 
     // MARK: - 轨迹卡
@@ -264,6 +297,7 @@ struct RideSummaryView: View {
     /// 区块间距：短屏收到 16，避免最后一个打卡点被底栏切掉半行。
     private var blockSpacing: CGFloat {
         if isCompactWarningSummary { return 10 }
+        if isZeroTrackSummary { return 16 }
         return isShortScreen ? 16 : 22
     }
 
@@ -295,7 +329,7 @@ struct RideSummaryView: View {
     /// 短屏上「路线示意」只是虚线，占满 200pt 会把第三个打卡点推出首屏；
     /// SE 收到 144（标题两行时 116），仍能看清起终点方向。
     private var sketchCardHeight: CGFloat {
-        guard isShortScreen else { return 200 }
+        guard isShortScreen else { return isZeroTrackSummary ? 168 : 200 }
         if isCompactWarningSummary {
             return titleNeedsTwoLines ? 88 : 104
         }
@@ -340,75 +374,350 @@ struct RideSummaryView: View {
 
     // MARK: - 数据卡
 
-    private var elevationText: String {
-        guard let gain = summary.record?.elevationGainM, gain > 0 else { return "—" }
-        return "\(gain)"
+    /// 服务端可能还没有回填最高速/爬升，统一取「云端值 / 本地采集值」中较大的一个。
+    private var effectiveMaxSpeed: Double {
+        max(summary.record?.maxSpeedKmh ?? 0, summary.localMaxSpeedKmh)
     }
 
-    private var elevationUnit: String? {
-        guard let gain = summary.record?.elevationGainM, gain > 0 else { return nil }
-        // 指标行统一用 km / m，和其他页面保持一致；
-        // 屏幕上的「公里」只出现在读屏文案里。
-        return "m"
+    private var effectiveElevationGain: Int {
+        max(summary.record?.elevationGainM ?? 0, summary.localElevationGainM)
+    }
+
+    private var checkedCount: Int {
+        checkpoints.filter { summary.checkedCheckpointIds.contains($0.id) }.count
+    }
+
+    /// 路线完成度与打卡进度做成两个环，替代结果页里重复的百分比文字。
+    private var gaugeItems: [RideGaugeItem] {
+        guard summary.record != nil else { return [] }
+        var items: [RideGaugeItem] = []
+        if let percent = completionPercent, route.distanceM > 0 {
+            items.append(RideGaugeItem(
+                progress: Double(percent) / 100,
+                value: "\(percent)%",
+                caption: "路线完成度",
+                detail: String(format: "全长 %.1f km", Double(route.distanceM) / 1_000)
+            ))
+        }
+        if !checkpoints.isEmpty {
+            let remaining = max(checkpoints.count - checkedCount, 0)
+            items.append(RideGaugeItem(
+                progress: Double(checkedCount) / Double(checkpoints.count),
+                value: "\(checkedCount)/\(checkpoints.count)",
+                caption: "打卡",
+                detail: remaining == 0 ? "全部完成" : "还差 \(remaining) 个"
+            ))
+        }
+        return items
     }
 
     private var hasDistance: Bool {
         (summary.record?.distanceM ?? 0) > 0
     }
 
+    private var encounterMoments: [RideEncounterMoment] {
+        guard summary.record != nil, hasDistance else { return [] }
+        return RideEncounterFactory.moments(route: route, summary: summary)
+    }
+
+    /// 总结页只放入口，相遇本身在独立回顾页里展开。
+    /// 入口用「人」而不是里程做主角，避免和上面的数据卡抢层级。
+    private var encounterEntryCard: some View {
+        let moments = encounterMoments
+        let sameCount = moments.filter { $0.direction == .same }.count
+        let oppositeCount = moments.filter { $0.direction == .opposite }.count
+        let preview = Array(moments.prefix(4))
+
+        return Button {
+            showEncounter = true
+        } label: {
+            HStack(spacing: 14) {
+                ZStack(alignment: .leading) {
+                    ForEach(Array(preview.enumerated()), id: \.element.id) { index, moment in
+                        RideEncounterPreviewAvatar(profile: moment.profile, direction: moment.direction)
+                            .offset(x: CGFloat(index) * 22)
+                            .zIndex(Double(preview.count - index))
+                    }
+                }
+                .frame(width: min(86, 20 + CGFloat(preview.count) * 22 + 8), height: 48)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 7) {
+                        Text("本次相遇")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Theme.textPrimary)
+                        Text("\(moments.count) 人")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Theme.successText)
+                            .padding(.horizontal, 7)
+                            .frame(height: 20)
+                            .background(Capsule().fill(Theme.success.opacity(0.12)))
+                    }
+                    Text("同向 \(sameCount) · 对向 \(oppositeCount) · 沿路线回看这次遇到的人")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                }
+
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.chevron)
+            }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(Color.black.opacity(0.055), lineWidth: 1)
+            )
+        }
+        .buttonStyle(SolidPressStyle())
+        .accessibilityLabel("本次相遇，\(moments.count) 人，同向 \(sameCount) 人，对向 \(oppositeCount) 人")
+    }
+
+    /// 有记录但没骑出里程：多一张说明卡，纵向空间要整体收紧一档，
+    /// 否则 17 Pro 首屏也会把第三个打卡点切掉半个。
+    private var isZeroTrackSummary: Bool {
+        summary.record != nil && !hasDistance
+    }
+
+    /// 节奏、海拔、安全三段都只在真有数据时出现；没有坐标海拔就整块留白，
+    /// 不用「暂无」占位把总结页拉长。
+    @ViewBuilder
+    private var analysisBands: some View {
+        let analysis = summary.analysis
+        if summary.record != nil, hasDistance {
+            if analysis.movingS + analysis.stoppedS > 0,
+               analysis.congestionS + analysis.restS > 0 {
+                RideTimeBreakdownBand(
+                    movingS: analysis.movingS,
+                    congestionS: analysis.congestionS,
+                    restS: analysis.restS
+                )
+            }
+            if summary.elevationProfile.count >= 2, analysis.hasAltitude {
+                RideElevationProfileBand(
+                    points: summary.elevationProfile,
+                    ascentM: max(analysis.ascentM, effectiveElevationGain),
+                    descentM: analysis.descentM,
+                    maxSlopePct: analysis.maxSlopePct
+                )
+            }
+            let hazardTotal = analysis.curveCount + analysis.uTurnCount
+                + analysis.hardAccelCount + analysis.hardBrakeCount
+            if hazardTotal > 0 || analysis.nightDistanceM >= 100 {
+                RideSafetyBand(
+                    items: safetyItems(analysis),
+                    nightDistanceM: analysis.nightDistanceM
+                )
+            }
+        }
+    }
+
+    private func safetyItems(_ analysis: RideAnalysis) -> [RideSafetyBand.Item] {
+        [
+            RideSafetyBand.Item(label: "弯道", value: analysis.curveCount),
+            RideSafetyBand.Item(label: "U 弯", value: analysis.uTurnCount),
+            RideSafetyBand.Item(label: "急加速", value: analysis.hardAccelCount),
+            RideSafetyBand.Item(label: "急刹车", value: analysis.hardBrakeCount)
+        ]
+    }
+
     private var statsCard: some View {
-        // 没有轨迹时里程/均速/爬升都是未知：四列里三列显示「—」既占位置又像加载失败，
+        // 记录根本没建起来时连时长都不可知：显示「0 秒」等于告诉用户这次骑行是 0 秒，
+        // 与下方「暂无里程与速度数据」也对不上。整块留白，交给底部说明。
+        guard summary.record != nil else { return AnyView(EmptyView()) }
+        // 没有轨迹时里程/均速/爬升都是未知：整行破折号既占位置又像加载失败，
         // 此时只保留确实有值的时长，其余交给下方那句「本次骑行未记录轨迹」说明。
         guard hasDistance else { return AnyView(durationDetailRow) }
-        let metrics: [(label: String, value: String, unit: String?)] = [
+        var metrics: [(label: String, value: String, unit: String?)] = [
             ("里程", String(format: "%.1f", Double(summary.record?.distanceM ?? 0) / 1000), "km"),
             ("时长", RideDurationText.elapsed(seconds: summary.record?.durationS ?? 0), nil),
             ("均速",
              (summary.record?.avgSpeedKmh).flatMap { $0 > 0 ? String(format: "%.1f", $0) : nil } ?? "—",
              (summary.record?.avgSpeedKmh ?? 0) > 0 ? "km/h" : nil),
-            ("爬升", elevationText, elevationUnit)
+            ("最高速", effectiveMaxSpeed > 0 ? String(format: "%.1f", effectiveMaxSpeed) : "—",
+             effectiveMaxSpeed > 0 ? "km/h" : nil),
+            ("爬升", effectiveElevationGain > 0 ? "\(effectiveElevationGain)" : "—",
+             effectiveElevationGain > 0 ? "m" : nil)
         ]
-
-        return AnyView(MetricRowLayout {
-            ForEach(Array(metrics.enumerated()), id: \.offset) { index, metric in
-                if index > 0 { statDivider }
+        // 五项数据按 3×2 排：单行四列放不下「最高速 + km/h」，也会让数字被压得过小。
+        let columns = Array(
+            repeating: GridItem(.flexible(minimum: 0, maximum: .infinity), spacing: 12, alignment: .leading),
+            count: 3
+        )
+        return AnyView(LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
+            ForEach(Array(metrics.enumerated()), id: \.offset) { _, metric in
                 statColumn(metric.label, value: metric.value, unit: metric.unit)
             }
         }
-        .frame(height: 72)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
-        // 四列按布局顺序会念成「里程、时长、均速、爬升、42.1、km、2:08:00…」
+        .padding(.horizontal, 16)
+        .padding(.vertical, 16)
+        .wellwayBandCard()
+        // 网格按布局顺序会念成「里程、时长、均速、最高速…42.1、km、2:08:00…」
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(statsAccessibilityLabel))
     }
 
-    /// 只剩时长一项时不要独占 72pt 指标行：数字被放大成标题，
-    /// 下方打卡明细却是「名称左、状态右」，两种读法在同一屏打架。
+    /// 「本次骑行」明细：时间与路线规格，补足结果数字之外的上下文。
+    private var rideDetailCard: some View {
+        var cells: [(label: String, value: String)] = []
+        if let start = clockText(summary.record?.startedAt) {
+            cells.append(("出发时间", start))
+        }
+        if let end = clockText(summary.record?.endedAt) {
+            cells.append(("结束时间", end))
+        }
+        if !route.isFreeRide {
+            if !route.difficulty.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                cells.append(("路线难度", route.difficulty))
+            }
+            if let durationMin = route.durationMin, durationMin > 0 {
+                cells.append(("计划用时", planDurationText(durationMin)))
+            }
+            if route.distanceM > 0 {
+                cells.append(("路线全长", String(format: "%.1f km", Double(route.distanceM) / 1000)))
+            }
+        }
+        let stopped = summary.analysis.stoppedS > 0 ? summary.analysis.stoppedS : pausedSeconds
+        if let stopped, stopped >= 60 {
+            cells.append(("停留时间", RideDurationText.elapsed(seconds: stopped)))
+        }
+
+        return VStack(alignment: .leading, spacing: 14) {
+            Text("本次骑行")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.textSecondary)
+
+            if !cells.isEmpty {
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(minimum: 0, maximum: .infinity), alignment: .leading),
+                        GridItem(.flexible(minimum: 0, maximum: .infinity), alignment: .leading)
+                    ],
+                    alignment: .leading,
+                    spacing: 14
+                ) {
+                    ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(cell.label)
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.textSecondary)
+                            Text(cell.value)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Theme.textPrimary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                    }
+                }
+            }
+
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .wellwayBandCard()
+    }
+
+    private func clockText(_ raw: String?) -> String? {
+        guard let raw, let date = ISO8601DateFormatter.wellwayDate(from: raw) else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
+    }
+
+    /// 结束时间减骑行时长得到中途停留；不足一分钟不单独列一行。
+    private var pausedSeconds: Int? {
+        guard let startedRaw = summary.record?.startedAt,
+              let endedRaw = summary.record?.endedAt,
+              let started = ISO8601DateFormatter.wellwayDate(from: startedRaw),
+              let ended = ISO8601DateFormatter.wellwayDate(from: endedRaw) else { return nil }
+        let wallClock = Int(ended.timeIntervalSince(started))
+        let paused = wallClock - (summary.record?.durationS ?? 0)
+        return paused >= 60 ? paused : nil
+    }
+
+    /// 计划用时按人话展示：180 分钟写成「3 小时」比「180 分钟」更好读。
+    private func planDurationText(_ minutes: Int) -> String {
+        if minutes < 60 { return "\(minutes) 分钟" }
+        let hours = minutes / 60
+        let rest = minutes % 60
+        return rest == 0 ? "\(hours) 小时" : "\(hours) 小时 \(rest) 分"
+    }
+
+    /// 实际里程相对路线全长的完成比例，封顶 100%（绕路不该出现 130%）。
+    private var completionPercent: Int? {
+        guard !route.isFreeRide, route.distanceM > 0 else { return nil }
+        let actual = Double(summary.record?.distanceM ?? 0)
+        guard actual > 0 else { return nil }
+        let percent = Int((actual / Double(route.distanceM) * 100).rounded())
+        return min(max(percent, 1), 100)
+    }
+
+    /// 没有里程时不要只留一个「时长」把卡片撑得空荡：能确认的成绩都摆出来。
+    /// 仍用左右两栏的轻量读法，避免和下方打卡明细抢层级。
     private var durationDetailRow: some View {
         let seconds = summary.record?.durationS ?? 0
-        return HStack {
-            Text("时长")
+        var cells: [(label: String, value: String)] = [
+            ("时长", RideDurationText.elapsed(seconds: seconds))
+        ]
+        return HStack(spacing: 0) {
+            ForEach(Array(cells.enumerated()), id: \.offset) { index, cell in
+                if index > 0 {
+                    Rectangle()
+                        .fill(Theme.separator)
+                        .frame(width: 1, height: 24)
+                        .padding(.horizontal, 16)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(cell.label)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textSecondary)
+                    Text(cell.value)
+                        .font(NumericType.display(15))
+                        .foregroundStyle(Theme.textPrimary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 56)
+        .wellwayBandCard()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            cells.map { "\($0.label) \($0.value)" }.joined(separator: "，")
+        )
+    }
+
+    /// 有骑行记录但没有任何里程时，数据卡只剩「时长」；下方再空着会让整页
+    /// 像加载失败。这里补一块明确说明，底栏那句重复提示由 zeroTrackCard 接管。
+    private var zeroTrackCard: some View {
+        VStack(spacing: isShortScreen ? 6 : 8) {
+            Image(systemName: "location.slash")
+                .font(.system(size: isShortScreen ? 24 : 28, weight: .regular))
+                .foregroundStyle(Theme.textSecondary)
+                .accessibilityHidden(true)
+            Text("本次骑行未记录轨迹")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.textPrimary)
+            Text("开启定位后，路线、里程和均速会自动记录。")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.textSecondary)
-            Spacer(minLength: 8)
-            Text(RideDurationText.elapsed(seconds: seconds))
-                .font(.system(size: 15, weight: .semibold).monospacedDigit())
-                .foregroundStyle(Theme.textPrimary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(height: 56)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("时长 \(RideDurationText.spoken(seconds: seconds))")
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+        // SE 上「路线示意 + 统计 + 零轨迹说明 + 3 个打卡点」会超出首屏，
+        // 这块是补充说明，收窄纵向留白把最后一行打卡还给可视区。
+        .padding(.vertical, isShortScreen ? 16 : 20)
+        .wellwayBandCard()
+        .accessibilityElement(children: .combine)
     }
 
     /// 台面上时长用 h:mm:ss 保持数字节奏，VoiceOver 仍读中文时长
@@ -420,17 +729,11 @@ struct RideSummaryView: View {
         if let speed = summary.record?.avgSpeedKmh, speed > 0 {
             parts.append("均速 \(String(format: "%.1f", speed)) 公里每小时")
         }
-        let gain = summary.record?.elevationGainM ?? 0
-        if gain > 0 { parts.append("爬升 \(gain) 米") }
+        if effectiveMaxSpeed > 0 {
+            parts.append("最高速 \(String(format: "%.1f", effectiveMaxSpeed)) 公里每小时")
+        }
+        if effectiveElevationGain > 0 { parts.append("爬升 \(effectiveElevationGain) 米") }
         return parts.joined(separator: "，")
-    }
-
-    private var statDivider: some View {
-        Rectangle()
-            .fill(Theme.separator)
-            .frame(width: 1, height: 34)
-            .padding(.horizontal, 12)
-            .metricRowFixed()
     }
 
     private func statColumn(_ label: String, value: String, unit: String?) -> some View {
@@ -440,8 +743,7 @@ struct RideSummaryView: View {
                 .foregroundStyle(Theme.textSecondary)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value)
-                    .font(.system(size: 20, weight: .semibold))
-                    .monospacedDigit()
+                    .font(NumericType.display(20))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -471,8 +773,7 @@ struct RideSummaryView: View {
                     .foregroundStyle(Theme.textSecondary)
                 Spacer(minLength: 8)
                 Text("\(checkpoints.filter { done.contains($0.id) }.count)/\(checkpoints.count)")
-                    .font(.system(size: 12))
-                    .monospacedDigit()
+                    .font(NumericType.display(12))
                     .foregroundStyle(Theme.textSecondary)
             }
             .accessibilityElement(children: .ignore)
@@ -486,15 +787,11 @@ struct RideSummaryView: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(checkpoints.enumerated()), id: \.element.id) { index, cp in
-                        if index > 0 {
-                            Rectangle()
-                                .fill(Theme.separator)
-                                .frame(height: 1)
-                                .padding(.leading, 34)
-                        }
                         checkpointRow(cp, index: index)
                     }
                 }
+                .padding(.horizontal, 14)
+                .wellwayBandCard()
             }
         }
     }
@@ -505,8 +802,7 @@ struct RideSummaryView: View {
             ZStack {
                 Circle().fill(done ? Theme.textPrimary : Theme.lightField)
                 Text("\(index + 1)")
-                    .font(.system(size: 11, weight: .semibold))
-                    .monospacedDigit()
+                    .font(NumericType.display(11))
                     .foregroundStyle(done ? Color.white : Theme.textSecondary)
             }
             .frame(width: 22, height: 22)
@@ -535,7 +831,8 @@ struct RideSummaryView: View {
     private var bottomBar: some View {
         VStack(spacing: 0) {
             // 无轨迹说明放在操作栏上方常驻，避免长内容时被底栏裁掉半行。
-            if summary.track.count < 2 {
+            // 零里程态已经由 zeroTrackCard 说明，这里不再重复第二遍。
+            if summary.track.count < 2, hasDistance || summary.record == nil {
                 noTrackNote
                     .padding(.horizontal, 20)
                     .padding(.top, 10)
@@ -545,14 +842,22 @@ struct RideSummaryView: View {
                 Button {
                     prepareShare()
                 } label: {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Theme.textPrimary)
-                        .frame(width: 52, height: 52)
-                        .background(Theme.lightField)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    Group {
+                        if isPreparingShare {
+                            ProgressView()
+                                .tint(Theme.textPrimary)
+                        } else {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(Theme.textPrimary)
+                        }
+                    }
+                    .frame(width: 52, height: 52)
+                    .background(Theme.lightField)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .buttonStyle(CardPressStyle(scale: 0.94))
+                .disabled(isPreparingShare)
                 .accessibilityLabel("分享本次骑行")
                 Button {
                     if summary.awardedBadge != nil, !hasSeenBadge {
@@ -592,23 +897,53 @@ struct RideSummaryView: View {
         if let avg = summary.record?.avgSpeedKmh, avg > 0 {
             parts.append("均速 \(String(format: "%.1f", avg)) km/h")
         }
+        if effectiveMaxSpeed > 0 {
+            parts.append("最高速 \(String(format: "%.1f", effectiveMaxSpeed)) km/h")
+        }
+        if effectiveElevationGain > 0 {
+            parts.append("爬升 \(effectiveElevationGain) m")
+        }
         return parts.joined(separator: "，") + "。"
     }
 
-    /// 分享卡与文字一起进系统面板：没有轨迹时卡片不画路线，指标也只用真实值。
+    /// 分享卡与文字一起进系统面板：优先生成卫星轨迹长图，
+    /// 卫星快照失败时回退旧版 4:5 卡，保证分享入口不会因为底图失败而失效。
     private func prepareShare() {
-        var payload: [Any] = [shareText]
-        if let image = RideShareCardRenderer.image(
-            routeName: route.name,
-            dateText: shareDateText,
-            endpoints: shareEndpoints,
-            metrics: shareCardMetrics,
-            unitPoints: trackUnitPoints(coordinates: summary.track),
-            hasTrack: summary.track.count >= 2
-        ) {
-            payload.append(image)
+        guard !isPreparingShare else { return }
+        isPreparingShare = true
+
+        let text = shareText
+        let routeName = route.name
+        let dateText = shareDateText
+        let endpoints = shareEndpoints
+        let metrics = shareCardMetrics
+        let coordinates = summary.track
+        let unitPoints = trackUnitPoints(coordinates: coordinates)
+        let hasTrack = coordinates.count >= 2
+
+        Task { @MainActor in
+            defer { isPreparingShare = false }
+            var payload: [Any] = [text]
+            if let image = await RideShareLongCardRenderer.image(
+                routeName: routeName,
+                dateText: dateText,
+                endpoints: endpoints,
+                metrics: metrics,
+                coordinates: coordinates
+            ) {
+                payload.append(image)
+            } else if let image = RideShareCardRenderer.image(
+                routeName: routeName,
+                dateText: dateText,
+                endpoints: endpoints,
+                metrics: metrics,
+                unitPoints: unitPoints,
+                hasTrack: hasTrack
+            ) {
+                payload.append(image)
+            }
+            sharePayload = SharePayload(items: payload, fileName: "\(routeName)-骑行记录")
         }
-        sharePayload = SharePayload(items: payload, fileName: "\(route.name)-骑行记录")
     }
 
     private var shareDateText: String {
@@ -639,8 +974,11 @@ struct RideSummaryView: View {
         if let avg = summary.record?.avgSpeedKmh, avg > 0 {
             metrics.append(("均速", String(format: "%.1f km/h", avg)))
         }
-        if let gain = summary.record?.elevationGainM, gain > 0 {
-            metrics.append(("爬升", "\(gain) m"))
+        if effectiveMaxSpeed > 0 {
+            metrics.append(("最高速", String(format: "%.1f km/h", effectiveMaxSpeed)))
+        }
+        if effectiveElevationGain > 0 {
+            metrics.append(("爬升", "\(effectiveElevationGain) m"))
         }
         // 没有轨迹的骑行只剩「时长」一项，卡面下半张是空的，看起来像没做完。
         // 打卡是这类骑行唯一真实存在的成绩，补成第二栏；没打卡就还是只留时长。
@@ -650,7 +988,7 @@ struct RideSummaryView: View {
                 metrics.append(("打卡", "\(done)/\(checkpoints.count)"))
             }
         }
-        return Array(metrics.prefix(4))
+        return Array(metrics.prefix(5))
     }
 
     private func requestFinish() {
@@ -736,7 +1074,7 @@ struct BadgeEarnedView: View {
 
                     Text(checkpoints.isEmpty || checkedIds.count >= checkpoints.count
                          ? "本路线全部打卡点已点亮"
-                         : "已点亮 \(checkpoints.filter { checkedIds.contains($0.id) }.map { $0.name.withoutEmoji }.joined(separator: " · "))")
+                         : "已点亮 \(checkpoints.filter { checkedIds.contains($0.id) }.map { $0.name.withoutEmoji }.joined(separator: "、"))")
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.textSecondary)
                         .multilineTextAlignment(.center)
@@ -762,9 +1100,6 @@ struct BadgeEarnedView: View {
             }
             .frame(maxWidth: .infinity)
 
-            Divider()
-                .overlay(Theme.separator)
-
             Button {
                 onClose?()
             } label: {
@@ -778,7 +1113,7 @@ struct BadgeEarnedView: View {
             }
             .buttonStyle(SolidPressStyle())
             .padding(.horizontal, 20)
-            .padding(.top, 10)
+            .padding(.top, 18)
             .padding(.bottom, 16)
         }
         .background(Color.white.ignoresSafeArea())
@@ -794,9 +1129,6 @@ struct BadgeEarnedView: View {
         return VStack(alignment: .leading, spacing: 14) {
             if hasRideStats {
                 rideStatsRow
-                Rectangle()
-                    .fill(Theme.separator)
-                    .frame(height: 1)
             }
 
             HStack(alignment: .firstTextBaseline) {
@@ -805,8 +1137,7 @@ struct BadgeEarnedView: View {
                     .foregroundStyle(Theme.textPrimary)
                 Spacer(minLength: 8)
                 Text("\(done)/\(total)")
-                    .font(.system(size: 13, weight: .semibold))
-                    .monospacedDigit()
+                    .font(NumericType.display(13))
                     .foregroundStyle(allDone ? Theme.textPrimary : Theme.textSecondary)
             }
 
@@ -839,8 +1170,7 @@ struct BadgeEarnedView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.lightField)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .wellwayBandCard()
     }
 
     private var hasRideStats: Bool {
@@ -867,8 +1197,7 @@ struct BadgeEarnedView: View {
                 .foregroundStyle(Theme.textSecondary)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value)
-                    .font(.system(size: 19, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
+                    .font(NumericType.display(19))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)

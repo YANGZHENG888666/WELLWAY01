@@ -23,7 +23,7 @@ struct SplashView: View {
                 Image("BrandMarkLight")
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 118)
+                    .frame(width: 112, height: 106)
                     .scaleEffect(markScale)
                     .opacity(markOpacity)
 

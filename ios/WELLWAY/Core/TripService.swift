@@ -36,6 +36,28 @@ struct RiderNearbyCounts: Equatable {
     var hasDirection: Bool { bearing != nil && (behindSameDirection != nil || oncoming != nil) }
 }
 
+// MARK: - 附近骑行动态(GET rpc/nearby_activity)
+
+/// 一个片区的聚合动态：只有片区与人数，没有用户、头像、坐标或精确距离。
+struct NearbyActivityRegion: Equatable, Identifiable {
+    let region: String
+    let province: String?
+    let city: String?
+    let riderCount: Int
+    let coverImageURL: String?
+    let recentCheckin: Bool
+    let recentCheckinAt: String?
+
+    var id: String { "\(province ?? "")|\(city ?? "")|\(region)" }
+}
+
+struct NearbyActivitySnapshot: Equatable {
+    let regions: [NearbyActivityRegion]
+    let freshSeconds: Int
+
+    var totalRiders: Int { regions.reduce(0) { $0 + $1.riderCount } }
+}
+
 // MARK: - 行程与匿名统计服务
 
 /// 当前行程的跨页传递：出发页 `trip_plan_create` 拿到 id → 骑行中/结束时更新状态。
@@ -142,6 +164,20 @@ enum TripService {
         }
     }
 
+    /// 今天(北京时间)这条路线有多少位真实骑手出发过：只取去重聚合数。
+    /// 与 `riders_on_route` 的「此刻在路上」不同，它回答的是「这条线今天热不热」。
+    static func ridersTodayOnRoute(_ client: SupabaseClient, routeId: Int) async -> Int? {
+        do {
+            let rows: [RouteRiderCount] = try await client
+                .rpc("count_route_riders_today")
+                .execute()
+                .value
+            return rows.first(where: { $0.routeId == routeId })?.riderCount ?? 0
+        } catch {
+            return nil
+        }
+    }
+
     /// 沿途附近：后方同向 / 对向驶来(只有数字)
     static func ridersNearby(_ client: SupabaseClient,
                              lat: Double,
@@ -155,6 +191,24 @@ enum TripService {
                 ))
                 .execute()
             return JSONOne.decode(RiderNearbyDTO.self, from: response.data)?.toModel()
+        } catch {
+            return nil
+        }
+    }
+
+    /// 附近骑行动态：服务端只返回片区 + 聚合人数。
+    /// 失败返回 nil（首页隐藏板块），不能用 0 人伪装成「没人骑车」。
+    static func nearbyActivity(_ client: SupabaseClient,
+                               province: String?,
+                               city: String?,
+                               limit: Int = 2) async -> NearbyActivitySnapshot? {
+        do {
+            let response = try await client
+                .rpc("nearby_activity", params: NearbyActivityParams(
+                    pProvince: province, pCity: city, pLimit: limit
+                ))
+                .execute()
+            return JSONOne.decode(NearbyActivityDTO.self, from: response.data)?.toModel()
         } catch {
             return nil
         }
@@ -309,6 +363,66 @@ private struct RiderNearbyDTO: Decodable {
             bearing: bearing,
             radiusM: radiusM ?? 2000,
             disclaimer: disclaimer ?? TripService.fallbackDisclaimer
+        )
+    }
+}
+
+private struct NearbyActivityParams: Encodable {
+    let pProvince: String?
+    let pCity: String?
+    let pLimit: Int
+
+    enum CodingKeys: String, CodingKey {
+        case pProvince = "p_province"
+        case pCity = "p_city"
+        case pLimit = "p_limit"
+    }
+}
+
+private struct NearbyActivityDTO: Decodable {
+    let regions: [NearbyActivityRegionDTO]?
+    let freshSeconds: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case regions
+        case freshSeconds = "fresh_seconds"
+    }
+
+    func toModel() -> NearbyActivitySnapshot {
+        NearbyActivitySnapshot(
+            regions: (regions ?? []).compactMap { $0.toModel() },
+            freshSeconds: freshSeconds ?? 120
+        )
+    }
+}
+
+private struct NearbyActivityRegionDTO: Decodable {
+    let region: String?
+    let province: String?
+    let city: String?
+    let riderCount: Int?
+    let coverImageURL: String?
+    let recentCheckin: Bool?
+    let recentCheckinAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case region, province, city
+        case riderCount = "rider_count"
+        case coverImageURL = "cover_image_url"
+        case recentCheckin = "recent_checkin"
+        case recentCheckinAt = "recent_checkin_at"
+    }
+
+    func toModel() -> NearbyActivityRegion? {
+        guard let region, !region.isEmpty, let riderCount, riderCount > 0 else { return nil }
+        return NearbyActivityRegion(
+            region: region,
+            province: province,
+            city: city,
+            riderCount: riderCount,
+            coverImageURL: coverImageURL,
+            recentCheckin: recentCheckin ?? false,
+            recentCheckinAt: recentCheckinAt
         )
     }
 }

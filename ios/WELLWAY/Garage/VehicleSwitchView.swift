@@ -37,16 +37,15 @@ struct VehicleSwitchView: View {
                             } else if garage.vehicles.isEmpty {
                                 emptyState.containerRelativeFrame(.vertical)
                             } else {
-                                ForEach(Array(garage.vehicles.enumerated()), id: \.element.id) { index, vehicle in
-                                    vehicleRow(garage, vehicle)
-                                        .motionAppear(delay: 0.06 + Double(index) * Motion.stagger)
-                                    if index < garage.vehicles.count - 1 {
-                                        Rectangle()
-                                            .fill(Theme.separator)
-                                            .frame(height: 1)
-                                            .padding(.leading, 116)
+                                VStack(spacing: 0) {
+                                    ForEach(Array(garage.vehicles.enumerated()), id: \.element.id) { index, vehicle in
+                                        vehicleRow(garage, vehicle)
+                                            .motionAppear(delay: 0.06 + Double(index) * Motion.stagger)
                                     }
                                 }
+                                .wellwayBandCard()
+                                .padding(.horizontal, 16)
+                                .padding(.top, 8)
                             }
                     } else {
                         vehicleListSkeleton
@@ -133,15 +132,18 @@ struct VehicleSwitchView: View {
                         showAddVehicle = true
                     } label: {
                         Image(systemName: "plus")
-                            .font(.system(size: 20, weight: .regular))
+                            .font(.system(size: 21, weight: .medium))
                             .foregroundColor(.black)
-                            .frame(width: 44, height: 44)
+                            // 图标中心回到标题基线，48pt 热点整体上移留在 86pt 页头内；
+                            // 原先 offset(y: 52) 让热点底部溢出 14pt，页头外点不到。
+                            .offset(y: 12)
+                            .frame(width: 48, height: 48)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(IconPressStyle())
                     .accessibilityLabel("添加车辆")
                     .padding(.trailing, 16)
-                    .offset(y: 52)
+                    .offset(y: 38)
                 }
             }
 
@@ -178,9 +180,11 @@ struct VehicleSwitchView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.vertical, 12)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 14)
             }
         }
+        .wellwayBandCard()
+        .padding(.horizontal, 16)
         .padding(.top, 8)
     }
 
@@ -245,7 +249,7 @@ struct VehicleSwitchView: View {
         .buttonStyle(RowPressStyle())
         .disabled(switchingId != nil)
         .accessibilityHint(isCurrent ? "当前默认车辆" : "点按设为默认车辆")
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 14)
     }
 
     @ViewBuilder
@@ -399,7 +403,7 @@ struct VehicleSwitchView: View {
         }
         parts.append("骑行 \(stats.rideCount) 次")
         parts.append("累计 \(duration)")
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: "  ")
     }
 }
 

@@ -111,7 +111,14 @@ enum QWeather {
             apparentTemperature: Double(now.now.feelsLike) ?? Double(now.now.temp) ?? 0,
             weatherCode: openMeteoCode(icon: now.now.icon),
             windSpeed10m: Double(now.now.windSpeed) ?? 0,
-            windDirection10m: Double(now.now.wind360) ?? 0
+            windDirection10m: Double(now.now.wind360) ?? 0,
+            cloudCover: Double(now.now.cloud ?? ""),
+            precipitation: Double(now.now.precip ?? ""),
+            // 和风 vis 单位是公里，内部统一成米。
+            visibility: Double(now.now.vis ?? "").map { $0 * 1000 },
+            surfacePressure: Double(now.now.pressure ?? ""),
+            dewPoint: Double(now.now.dew ?? ""),
+            isDay: (6..<19).contains(Calendar.current.component(.hour, from: Date())) ? 1 : 0
         )
 
         var snapshot = WeatherSnapshot(
@@ -186,6 +193,11 @@ enum QWeather {
             let wind360: String
             let windSpeed: String
             let humidity: String
+            let precip: String?
+            let pressure: String?
+            let vis: String?
+            let cloud: String?
+            let dew: String?
         }
     }
 

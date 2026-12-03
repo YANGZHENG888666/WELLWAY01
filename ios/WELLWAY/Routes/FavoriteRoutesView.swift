@@ -134,7 +134,7 @@ struct FavoriteRoutesView: View {
     // MARK: - 数据
 
     private func load() async {
-        let args = ProcessInfo.processInfo.arguments
+        let args = LaunchArguments.all
         if args.contains("-favoriteserror") {
             isLoading = false
             errorMessage = "服务暂时不可用，请稍后重试"
@@ -223,7 +223,7 @@ struct FavoriteRoutesView: View {
         let province = route.province?.trimmingCharacters(in: .whitespaces) ?? ""
         let city = route.city?.trimmingCharacters(in: .whitespaces) ?? ""
         if !province.isEmpty, !city.isEmpty {
-            return province == city ? province : "\(province) · \(city)"
+            return province == city ? province : "\(province) \(city)"
         }
         if !province.isEmpty { return province }
         if !city.isEmpty { return city }
@@ -239,7 +239,7 @@ struct FavoriteRoutesView: View {
         let distance = value + (spoken ? " 公里" : " km")
         return [regionText(route), distance, route.difficulty]
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            .joined(separator: " · ")
+            .joined(separator: "  ")
     }
 
     private func accessibilityText(_ route: Route) -> String {

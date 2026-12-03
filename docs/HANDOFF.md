@@ -2,7 +2,7 @@
 
 > 给"下一台电脑上的 Codex"看的开工说明。读完本文档即可继续开发,不需要用户重新解释需求。
 >
-> **最新接续点（2026-11-22）**：先读 `docs/HANDOFF-2026-11-22.md`。
+> **最新接续点（2026-11-26）**：Logo v2 与出发页主按钮换图见文末同名小节；更早的 2026-11-22 上下文见 `docs/HANDOFF-2026-11-22.md`。
 > 2026-11-12 那条会话因历史顺序问题被上游持续拒绝（HTTP 400），已只作存档；
 > 新对话从新文档接上下文。第 136 轮已加入「骑行统计」页（本周 / 本月），
 > 第 135 轮徽章直达改动也已提交，工作区当前无未提交源码。
@@ -628,3 +628,32 @@ xcrun simctl launch <UDID> com.wellway.WELLWAY
 - -garageskeleton：加载完成后仍停在骨架屏 25 秒，用于比对骨架与真实首页的坐标是否一致。
 
 两个参数只在启动时生效，不影响正式流程。
+
+## 2026-11-25：事故记录表上线 + Logo 换新
+
+- `backend/supabase/migrations/0026_incident_reports.sql` 已在云端执行：`public.incident_reports` 建表、RLS 开启、3 条策略（本人 insert / 本人 select / 管理员 select）、无 update/delete、`anon` 全部权限已回收。
+- 新增 `backend/scripts/incident-report-test.mjs`，覆盖 19 项：未登录被拒、本人提交并拿到 `occurred_at` 回执、类型/坐标/备注约束、跨用户不可见、冒用 `user_id` 被拒、改删无效、测试数据自动清理。
+- 回归复跑：`smoke-test` 10 项、`ride-flow-test` 15 项、`trip-stats-test` 31 项、`incident-report-test` 19 项，全部 0 失败。
+- App 图标与 `BrandMark` / `BrandMarkFull` / `BrandMarkLight` / `BrandMarkFullLight` / `TabDepart` 全部换成新版标志（黑底白标）；`Wordmark`（WELL WAY 字标）未改。
+- 仍待补：`moto_rules` 各城市 `rule_text` 为空、`verified=false`，限行卡只会显示「暂未收录」，需按官方来源逐城市录入。
+
+## 2026-11-25：管理后台正式入口迁到 GitHub Pages
+
+- **正式地址**：`https://yangzheng888666.github.io/WELLWAY01/admin/index.html`（带 `?v=` 可绕开 GitHub Pages 约 10 分钟缓存）。
+- **原因**：Supabase Storage 会把 `text/html` 强制降级为 `text/plain` 并附加 `default-src 'none'; sandbox`（平台源码 `src/storage/renderer/renderer.ts` 的 `normalizeContentType()` 写死），浏览器只会显示源码，无法作为后台入口，属于平台限制而非配置问题。
+- **策略**：GitHub Pages 为准；Supabase `admin-site` 桶只做内容镜像备份，不再对外宣称可浏览。
+- **发布方式**：用 GitHub Contents API 只更新 `gh-pages/admin/index.html`，保留根目录跳转文件；比 `deploy-gh-pages.sh`（整分支重建）安全。
+- **`backend/scripts/schema-audit.mjs` 已改**：「管理后台页面」改为校验 Pages 可访问、MIME 为 HTML、内容与本地一致（支持 `ADMIN_PAGE_URL` 覆盖）；`admin-site` 桶降级为内容镜像一致性检查。
+- **`backend/scripts/deploy-admin.mjs`**：上传 MIME 显式设 `text/html; charset=utf-8`，仅镜像用途。
+- **验收**：临时管理员登录 → 「数据监测」7 张统计卡 + 近 7 日趋势 + 今日各路线人数正常；「事故记录」表头（时间/用户/类型/路线/位置/经过/版本）、只读提示、搜索结果正常。验收后临时账号与记录已删除，`npm run audit` / `incident` / `smoke` 全绿。
+
+## 2026-11-26：Logo v2 + 出发页主按钮换图
+
+- **素材来源**：用户提供 `wellway/1x/资源 1.png`（363×345，透明底，白色主体 + `#FF0A3A` 红色）与 `资源 2.png`（345×319，透明底白色图形）。
+- **App 内品牌位**：`BrandMark` / `BrandMarkFull` 改为墨黑 `#0F1115` + 红；`BrandMarkLight` / `BrandMarkFullLight` 改为白 + 红，供深色底使用。`BrandMarkView` 默认宽度 92 → 66，比例按新图 363:345 计算；登录、注册、启动页、关于页、路线动画等品牌位同步改为近方形比例（66×63 / 68×65 / 112×106 等），避免沿用旧横向比例把标志压扁。
+- **App 图标**：`AppIcon.png` 为 1024×1024 RGB 无 alpha，黑底 `(10,10,11)`，标志白 + 红居中留边（800×760）。不透明底是为了满足 App Store 校验；黑底同时保证白色主体不被白底吞掉。
+- **Tab 栏出发图标**：`TabDepart` 用 `资源 2.png` 的 alpha 重新生成 30/60/90pt，纯黑 template，视觉槽 26×24、底部对齐；深色玻璃下随 template 自动转白。
+- **出发页主按钮**：右侧主 CTA 在文字左侧加 20pt `TabDepart`（template、`offset(y: -2)`），`HStack(spacing: 6)`；背景、52pt 高、12pt 圆角与禁用态不变。
+- **色值说明**：新素材红色实测为 `#FF0A3A`，设计系统 `Theme.signal` 仍是 `#E10600`；本次只替换品牌图形，没有改全局信号红。
+- **旧资产备份**：`work/backup/v18-logo-20261126/`；生成脚本 `work/logo-v2/gen_assets.py`，预览与模拟器截图在 `work/logo-v2/`。
+- **验证**：iPhone 17 Pro 模拟器（`DA0842EB-8310-4D5D-BD59-D4E7351871E2`）实机截图确认登录页、关于页、桌面图标、出发页按钮与 Tab 图标正常；`xcodebuild` BUILD SUCCEEDED。

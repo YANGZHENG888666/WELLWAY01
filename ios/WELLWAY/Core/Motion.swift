@@ -196,7 +196,7 @@ final class TiltLight {
         running = true
 
         guard manager.isDeviceMotionAvailable else {
-            if ProcessInfo.processInfo.arguments.contains("-tiltdemo") {
+            if LaunchArguments.all.contains("-tiltdemo") {
                 startDemo()
             }
             return

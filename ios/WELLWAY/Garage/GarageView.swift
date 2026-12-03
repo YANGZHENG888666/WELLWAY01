@@ -7,6 +7,7 @@ struct GarageView: View {
     @State private var garage: GarageService?
     @State private var showAddVehicle = false
     @State private var showDestinations = false
+    @State private var nearbyRoutesDestination: NearbyRoutesDestination?
     /// 首页缩略轨迹用的 checkpoint 缓存(与热力轨迹 tab 同源)
     @State private var routeCheckpoints: [Int: [Checkpoint]] = [:]
     /// 每辆车的骑行统计(该车已完成记录聚合)
@@ -33,6 +34,12 @@ struct GarageView: View {
                         garage: garage,
                         onAddVehicle: { showAddVehicle = true },
                         onPickDestination: { showDestinations = true },
+                        onOpenNearbyRegion: { province, city in
+                            nearbyRoutesDestination = NearbyRoutesDestination(
+                                province: province,
+                                city: city
+                            )
+                        },
                         onRefresh: { await refreshAll() },
                         showsBackButton: showsBackButton,
                         checkpointsByRoute: routeCheckpoints,
@@ -60,7 +67,24 @@ struct GarageView: View {
         }
         .fullScreenCover(isPresented: $showDestinations) {
             NavigationStack {
-                RoutesView(onClose: { showDestinations = false })
+                RoutesView(
+                    onClose: { showDestinations = false },
+                    picksDestination: true
+                )
+            }
+        }
+        .fullScreenCover(item: $nearbyRoutesDestination, onDismiss: {
+            NotificationCenter.default.post(name: .nearbyActivityRefreshRequested, object: nil)
+        }) { destination in
+            NavigationStack {
+                RoutesView(
+                    onClose: { nearbyRoutesDestination = nil },
+                    initialProvince: destination.province,
+                    initialCity: destination.city,
+                    pageTitle: "路线",
+                    picksDestination: false
+                )
+                .id(destination.id)
             }
         }
         .task {
@@ -95,7 +119,7 @@ struct GarageView: View {
             await service.loadVehicles(userId: uid)
         }
         // 调试入口：-garageskeleton 停在骨架屏，便于比对加载前后是否跳动
-        if ProcessInfo.processInfo.arguments.contains("-garageskeleton") {
+        if LaunchArguments.all.contains("-garageskeleton") {
             try? await Task.sleep(for: .seconds(25))
         }
         isInitialLoading = false
@@ -395,7 +419,7 @@ private struct GarageSkeletonView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 20)
-                .wellwayBottomBar()
+                .wellwayBottomBar(showsSeparator: false)
         }
     }
 

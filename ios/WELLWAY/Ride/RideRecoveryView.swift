@@ -87,9 +87,9 @@ struct RideRecoveryView: View {
             metricValue(session.durationText, label: "累计时长")
             Spacer(minLength: 0)
         }
+        .padding(.horizontal, 14)
         .padding(.vertical, 16)
-        .overlay(alignment: .top) { hairline }
-        .overlay(alignment: .bottom) { hairline }
+        .wellwayBandCard()
     }
 
     private func metricValue(_ value: String, label: String) -> some View {
@@ -112,12 +112,6 @@ struct RideRecoveryView: View {
         value
             .replacingOccurrences(of: " km", with: " 公里")
             .replacingOccurrences(of: " m", with: " 米")
-    }
-
-    private var hairline: some View {
-        Rectangle()
-            .fill(Theme.separator)
-            .frame(height: 1)
     }
 
     private var explanation: String {
@@ -151,16 +145,23 @@ struct RideRecoveryView: View {
     }
 
     private func errorBlock(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 9) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.danger)
-                .padding(.top, 1)
-            Text(text)
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.textPrimary)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top, spacing: 9) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.danger)
+                    .padding(.top, 1)
+                Text(text)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            Text("这次骑行的快照已经保留在本机。可以先稍后处理，下次打开 App 再补存，记录不会丢失。")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+                .padding(.leading, 22)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
@@ -190,15 +191,32 @@ struct RideRecoveryView: View {
                     onClose()
                 }
             } else {
-                primaryButton(primaryTitle) {
-                    if isEnded {
+                if errorText != nil {
+                    primaryButton(isSaving ? "正在补存" : "重试补存") {
                         Task { await save() }
-                    } else {
-                        onContinue()
+                    }
+
+                    Button(action: onClose) {
+                        Text("稍后处理")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.textPrimary)
+                            .frame(height: 44)
+                            .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isSaving)
+                } else {
+                    primaryButton(primaryTitle) {
+                        if isEnded {
+                            Task { await save() }
+                        } else {
+                            onContinue()
+                        }
                     }
                 }
 
-                if !isEnded {
+                if !isEnded && errorText == nil {
                     Button {
                         Task { await save() }
                     } label: {

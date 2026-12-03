@@ -4,7 +4,7 @@ import CoreLocation
 import MapKit
 
 /// 路线详情：地图主视觉 + 数据卡 + 海拔剖面 + 途经点
-/// 统一设计语言：白底、20pt 边距、发丝线分组、无装饰性小字
+/// 统一设计语言：白底、20pt 边距、浅灰圆角分组、无装饰性小字
 enum RouteDetailElevationPreview {
     case live
     case slow
@@ -15,6 +15,8 @@ enum RouteDetailElevationPreview {
 struct RouteDetailView: View {
     @Environment(AuthManager.self) private var auth
     @Environment(NavChoiceCenter.self) private var navChoice
+    /// 全局骑行会话：存在时交给 Tab 层承载 HUD，骑行中可收起并切换页面。
+    @Environment(ActiveRideCenter.self) private var rideCenter: ActiveRideCenter?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
@@ -32,6 +34,7 @@ struct RouteDetailView: View {
     var elevationPreview: RouteDetailElevationPreview = .live
 
     @State private var showRiding = false
+    @State private var pendingConnectorTarget: RideConnectorTarget?
     @State private var showFullscreenMap = false
     @State private var checkedCheckpointIds: Set<Int> = []
     @State private var checkinsLoading = true
@@ -42,7 +45,7 @@ struct RouteDetailView: View {
     @State private var showLocationRequired = false
     @State private var showRouteCoordinatesUnavailable = false
     @State private var showGarage = false
-    @State private var defaultVehicle: (id: UUID, name: String)?
+    @State private var defaultVehicle: (id: UUID, name: String, imageUrl: String?)?
     @State private var favorites: FavoritesStore?
     /// 当前路线的匿名在场骑手数：只取聚合数字，不读取任何个人位置或身份
     @State private var activeRiderCount: Int?
@@ -118,7 +121,7 @@ struct RouteDetailView: View {
         .task { await loadElevationProfile() }
         .task {
             // 调试入口：-routemapfull 直接打开全屏地图，复核「返回路线详情」按钮
-            guard ProcessInfo.processInfo.arguments.contains("-routemapfull") else { return }
+            guard LaunchArguments.all.contains("-routemapfull") else { return }
             try? await Task.sleep(for: .milliseconds(600))
             showFullscreenMap = true
         }
@@ -144,7 +147,7 @@ struct RouteDetailView: View {
                 WellwayDialogButton(title: "导航到路线终点", role: .primary) {
                     let kind = navChoice.lastExternalKind ?? "amap"
                     navChoice.openExternalMap(kind: kind, toStart: false)
-                    navChoice.onWellway?()
+                    navChoice.onWellway?(nil)
                 }
             ],
             onCancel: {
@@ -186,7 +189,9 @@ struct RouteDetailView: View {
                 route: route,
                 checkpoints: checkpoints,
                 vehicleId: defaultVehicle?.id,
-                vehicleName: defaultVehicle?.name
+                vehicleName: defaultVehicle?.name,
+                vehicleImageUrl: defaultVehicle?.imageUrl,
+                connectorTarget: pendingConnectorTarget
             )
         }
         .fullScreenCover(isPresented: $showFullscreenMap) {
@@ -212,7 +217,8 @@ struct RouteDetailView: View {
                     .background(Color.white.opacity(0.92))
                     .clipShape(Capsule())
                     // 视觉胶囊保持 28pt 高，外层补足 44pt 命中区；否则地图上很难点准。
-                    .frame(minWidth: 44, minHeight: 44)
+                    // AX 实测取整到 43.1，给到 48pt 留余量。
+                    .frame(minWidth: 48, minHeight: 48)
                     .contentShape(Rectangle())
             }
             .buttonStyle(CardPressStyle(scale: 0.96))
@@ -224,13 +230,13 @@ struct RouteDetailView: View {
                 toggleFavorite()
             } label: {
                 Image(systemName: favorites?.isFavorite(route.id) == true ? "star.fill" : "star")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Theme.textPrimary)
                     // 深色地图上白色实心圆最干净：缩小到 30pt，避免抢掉路线本体的注意力
-                    .frame(width: 30, height: 30)
+                    .frame(width: 32, height: 32)
                     .background(Color.white.opacity(0.94))
                     .clipShape(Circle())
-                    .frame(width: 44, height: 44)
+                    .frame(width: 48, height: 48)
                     .contentShape(Rectangle())
             }
             .buttonStyle(CardPressStyle(scale: 0.94))
@@ -315,7 +321,7 @@ struct RouteDetailView: View {
         let unique = parts.reduce(into: [String]()) { result, value in
             if !result.contains(value) { result.append(value) }
         }
-        return unique.joined(separator: " · ")
+        return unique.joined(separator: "  ")
     }
 
     // MARK: - 数据卡
@@ -335,12 +341,8 @@ struct RouteDetailView: View {
             statColumn("难度", value: route.difficulty, unit: nil)
         }
         .frame(height: 72)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
+        .padding(.horizontal, 14)
+        .wellwayBandCard()
         // 四列按布局顺序念出来是「里程、爬升、用时、难度、20.0、km、120、m」，
         // 标签和数值完全错位，必须合成一句
         .accessibilityElement(children: .ignore)
@@ -390,13 +392,11 @@ struct RouteDetailView: View {
 
     private func statValue(_ value: String, unit: String?) -> Text {
         let valueText = Text(value)
-            .font(.system(size: 20, weight: .semibold))
-            .monospacedDigit()
+            .font(NumericType.display(20))
             .foregroundStyle(Theme.textPrimary)
         guard let unit else { return valueText }
         return valueText + Text(" \(unit)")
-            .font(.system(size: 11))
-            .monospacedDigit()
+            .font(NumericType.display(11))
             .foregroundStyle(Theme.textSecondary)
     }
 
@@ -411,8 +411,7 @@ struct RouteDetailView: View {
                 Spacer(minLength: 8)
                 if let elevationData {
                     Text("\(elevationData.low)–\(elevationData.high) m")
-                        .font(.system(size: 12))
-                        .monospacedDigit()
+                        .font(NumericType.display(12))
                         .foregroundStyle(Theme.textSecondary)
                 }
             }
@@ -647,8 +646,7 @@ struct RouteDetailView: View {
                         }
                     } else {
                         Text("\(checkedCheckpointIds.count)/\(checkpoints.count) 已打卡")
-                            .font(.system(size: 12))
-                            .monospacedDigit()
+                            .font(NumericType.display(12))
                             .foregroundStyle(Theme.textSecondary)
                             .accessibilityLabel("已打卡 \(checkedCheckpointIds.count) 个，共 \(checkpoints.count) 个")
                     }
@@ -662,16 +660,13 @@ struct RouteDetailView: View {
                     .padding(.vertical, 18)
             } else {
                 VStack(spacing: 0) {
-                    ForEach(Array(checkpoints.sorted { $0.seq < $1.seq }.enumerated()), id: \.element.id) { index, checkpoint in
-                        if index > 0 {
-                            Rectangle()
-                                .fill(Theme.separator)
-                                .frame(height: 1)
-                                .padding(.leading, 34)
-                        }
+                    ForEach(checkpoints.sorted { $0.seq < $1.seq }) { checkpoint in
                         checkpointRow(checkpoint)
                     }
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 4)
+                .wellwayBandCard()
             }
         }
     }
@@ -683,8 +678,7 @@ struct RouteDetailView: View {
                 Circle()
                     .fill(done ? Theme.textPrimary : Theme.lightField)
                 Text("\(checkpoint.seq)")
-                    .font(.system(size: 11, weight: .semibold))
-                    .monospacedDigit()
+                    .font(NumericType.display(11))
                     .foregroundStyle(done ? Color.white : Theme.textSecondary)
             }
             .frame(width: 22, height: 22)
@@ -700,7 +694,6 @@ struct RouteDetailView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(done ? Theme.successText : Theme.textSecondary)
         }
-        .padding(.horizontal, 0)
         .padding(.vertical, 14)
         // 分开念是「1、滨江路起点、已打卡」三个碎片，序号和名称对不上
         .accessibilityElement(children: .ignore)
@@ -745,8 +738,7 @@ struct RouteDetailView: View {
             return
         }
         Haptics.tap()
-        DepartDraft.shared.route = route
-        DepartDraft.shared.checkpoints = checkpoints
+        DepartDraft.shared.add(route: route, checkpoints: checkpoints)
         NotificationCenter.default.post(name: .departDraftUpdated, object: nil)
         NotificationCenter.default.post(name: .destinationPickerDone, object: nil)
         NotificationCenter.default.post(name: .switchToDepartTab, object: nil)
@@ -774,17 +766,20 @@ struct RouteDetailView: View {
         }
         let cps = checkpoints.sorted { $0.seq < $1.seq }
         navChoice.route = route
-        navChoice.onWellway = { beginInAppRide() }
+        navChoice.onWellway = { target in
+            beginInAppRide(connectorTarget: target)
+        }
         navChoice.startLat = cps.first?.lat
         navChoice.startLng = cps.first?.lng
         navChoice.endLat = cps.last?.lat
         navChoice.endLng = cps.last?.lng
         navChoice.currentLat = nil
         navChoice.currentLng = nil
+        // 出发前若人不在起点/终点附近，定位完成后先让用户选择导航目标，
+        // 而不是点开地图 App 才知道该去哪。
+        navChoice.askTargetOnOpen = true
         Task { await navChoice.fetchCurrentLocation() }
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-            navChoice.isPresented = true
-        }
+        navChoice.isPresented = true
     }
 
     /// 导航至少需要起点与终点两枚坐标；缺失时明确拦截，避免进入一条 0 轨迹的骑行。
@@ -796,10 +791,22 @@ struct RouteDetailView: View {
         }.count < 2
     }
 
-    private func beginInAppRide() {
+    private func beginInAppRide(connectorTarget: RideConnectorTarget? = nil) {
         let status = CLLocationManager().authorizationStatus
         guard status != .denied, status != .restricted else {
             showLocationRequired = true
+            return
+        }
+        pendingConnectorTarget = connectorTarget
+        if let rideCenter {
+            rideCenter.begin(
+                route: route,
+                checkpoints: checkpoints,
+                vehicleId: defaultVehicle?.id,
+                vehicleName: defaultVehicle?.name,
+                vehicleImageUrl: defaultVehicle?.imageUrl,
+                connectorTarget: connectorTarget
+            )
             return
         }
         showRiding = true
@@ -835,9 +842,11 @@ struct RouteDetailView: View {
             struct NameRow: Decodable {
                 let name: String
                 let nameEn: String?
+                let imageUrl: String?
                 enum CodingKeys: String, CodingKey {
                     case name
                     case nameEn = "name_en"
+                    case imageUrl = "image_url"
                 }
             }
             enum CodingKeys: String, CodingKey {
@@ -849,7 +858,7 @@ struct RouteDetailView: View {
         do {
             let vehicles: [VehicleNames] = try await auth.client
                 .from("vehicles")
-                .select("id, nickname, models(name), brands(name, name_en)")
+                .select("id, nickname, models(name, image_url), brands(name, name_en)")
                 .eq("user_id", value: uid)
                 .order("is_default", ascending: false)
                 .limit(1)
@@ -866,7 +875,7 @@ struct RouteDetailView: View {
                 rawModelName: first.model?.name,
                 nickname: first.nickname
             )
-            defaultVehicle = (first.id, name)
+            defaultVehicle = (first.id, name, first.model?.imageUrl)
         } catch {
             defaultVehicle = nil
         }

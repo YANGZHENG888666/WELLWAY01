@@ -11,6 +11,8 @@ struct RideTrackSample: Codable, Hashable {
     let recordedAt: Date
     let speedKmh: Double
     let bearing: Double?
+    /// 海拔(米)。旧快照没有该字段，解码为 nil。
+    var altitude: Double? = nil
 
     var coordinate: CLLocationCoordinate2D {
         CLLocationCoordinate2D(latitude: lat, longitude: lng)
@@ -44,6 +46,9 @@ struct ActiveRideSession: Codable, Identifiable {
     /// 尚未确认上传成功的轨迹点，恢复后补传
     var pendingPoints: [RideTrackSample]
     var checkedCheckpointIds: [Int]
+    /// 本地累计的最高速度与爬升。旧版快照没有这两个字段，缺失时按 0 处理。
+    var maxSpeedKmh: Double? = nil
+    var elevationGainM: Double? = nil
 
     var id: String {
         if let rideId { return rideId.uuidString }
@@ -211,7 +216,7 @@ enum RecoveredRideFinalizer {
             let rows = session.checkedCheckpointIds.map {
                 RideCheckinInsert(rideId: rideId, checkpointId: $0, userId: session.userId)
             }
-            try? await client
+            _ = try? await client
                 .from("ride_checkins")
                 .upsert(rows, onConflict: "ride_id,checkpoint_id")
                 .execute()
@@ -235,17 +240,35 @@ enum RecoveredRideFinalizer {
                 .execute()
         }
 
-        try? await client
+        _ = try? await client
             .rpc("recalculate_ride_stats", params: ["p_ride_id": rideId.uuidString])
             .execute()
 
+        // 爬升与最高速来自快照里的本地采集，服务端重算无法还原。
+        let maxSpeed = session.maxSpeedKmh ?? 0
+        let elevation = Int((session.elevationGainM ?? 0).rounded())
+        if !ensured.alreadyCompleted {
+            if maxSpeed > 0 {
+                _ = try? await client.from("ride_records")
+                    .update(["max_speed_kmh": maxSpeed])
+                    .eq("id", value: rideId)
+                    .execute()
+            }
+            if elevation > 0 {
+                _ = try? await client.from("ride_records")
+                    .update(["elevation_gain_m": elevation])
+                    .eq("id", value: rideId)
+                    .execute()
+            }
+        }
+
         // 没有轨迹点时 recalc 会把里程/时长写成 0；用快照值兜底，别把骑过的路抹掉。
-        try? await client.from("ride_records")
+        _ = try? await client.from("ride_records")
             .update(["duration_s": session.durationS])
             .eq("id", value: rideId)
             .eq("duration_s", value: 0)
             .execute()
-        try? await client.from("ride_records")
+        _ = try? await client.from("ride_records")
             .update(["distance_m": fallbackDistance])
             .eq("id", value: rideId)
             .eq("distance_m", value: 0)
@@ -256,7 +279,7 @@ enum RecoveredRideFinalizer {
         _ = try? await RideService.awardBadgeIfNeeded(
             client: client,
             userId: session.userId,
-            routeId: session.route.id,
+            routeId: session.route.isFreeRide ? nil : session.route.id,
             rideId: rideId,
             allCheckpointsDone: allDone
         )
@@ -290,7 +313,7 @@ enum RecoveredRideFinalizer {
 
         let insert = RideRecordInsert(
             userId: session.userId,
-            routeId: session.route.id,
+            routeId: session.route.isFreeRide ? nil : session.route.id,
             vehicleId: session.vehicleId,
             startedAt: ISO8601DateFormatter().string(from: session.startedAt),
             endedAt: ISO8601DateFormatter().string(from: session.updatedAt),

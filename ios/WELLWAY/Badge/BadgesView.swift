@@ -37,7 +37,7 @@ struct BadgesView: View {
                 store = service
                 // 通知调试样例的徽章 id 来自本地样例数据；单独打开徽章页时如果去
                 // 读线上数据，同一个 id 会落到另一枚徽章，通知和详情在巡检时对不上。
-                let args = ProcessInfo.processInfo.arguments
+                let args = LaunchArguments.all
                 if args.contains("-badgesample") || args.contains("-notifsample") {
                     service.applyDebugSample()
                     if args.contains("-badgeswarning") {
@@ -141,7 +141,7 @@ struct BadgesView: View {
                         Spacer()
                         // 计数与骑行总结 / HUD 的「3/3」「0/2」同一种写法，不再加大空格
                         Text("\(earned)/\(total)")
-                            .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                            .font(NumericType.display(15))
                             .foregroundColor(Theme.textPrimary)
                     }
                     .accessibilityElement(children: .ignore)
@@ -192,8 +192,8 @@ struct BadgesView: View {
                     .padding(.top, 32)
 
                 LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .topLeading), count: 2),
-                    alignment: .leading,
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: 2),
+                    alignment: .center,
                     spacing: 22
                 ) {
                     ForEach(Array(store.entries.enumerated()), id: \.element.id) { index, entry in
@@ -222,56 +222,54 @@ struct BadgesView: View {
     /// 徽章格：条件直接展示，避免用户逐个点开才知道要做什么。
     private func badgeCell(_ entry: BadgeEntry) -> some View {
         let earned = entry.earnedAt != nil
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center) {
-                ZStack {
-                    if earned {
-                        Circle()
-                            .fill(Theme.darkCard)
-                        BadgeIcon(badge: entry.badge, size: 62)
-                    } else {
-                        Circle()
-                            .stroke(Theme.cardStroke, lineWidth: 1)
-                        Image(systemName: BadgeIcon.symbol(for: entry.badge)
-                            .replacingOccurrences(of: ".fill", with: ""))
-                            .font(.system(size: 24, weight: .regular))
-                            .foregroundColor(Theme.listGray)
-                    }
+        return VStack(alignment: .center, spacing: 0) {
+            ZStack {
+                if earned {
+                    Circle()
+                        .fill(Theme.darkCard)
+                    BadgeIcon(badge: entry.badge, size: 62)
+                } else {
+                    Circle()
+                        .stroke(Theme.cardStroke, lineWidth: 1)
+                    Image(systemName: BadgeIcon.symbol(for: entry.badge)
+                        .replacingOccurrences(of: ".fill", with: ""))
+                        .font(.system(size: 24, weight: .regular))
+                        .foregroundColor(Theme.listGray)
                 }
-                .frame(width: 64, height: 64)
-                .overlay(alignment: .bottomTrailing) {
-                    if earned {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(Color.white)
-                            .frame(width: 21, height: 21)
-                            .background(Theme.success)
-                            .clipShape(Circle())
-                            .overlay(Circle().stroke(Color.white, lineWidth: 2))
-                            .offset(x: 2, y: 2)
-                    } else {
-                        // 锁定态整格已经偏淡，锁标再浅就看不见了：
-                        // 用次要文字色 + 分隔线描边，保证「这枚还没拿到」一眼可读。
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundColor(Theme.textSecondary)
-                            // 与「已获得」右上角的对勾同尺寸，两种状态的角标才对齐
-                            .frame(width: 21, height: 21)
-                            .background(Color.white)
-                            .clipShape(Circle())
-                            .overlay(Circle().stroke(Theme.separator, lineWidth: 1))
-                            .offset(x: 2, y: 2)
-                            .accessibilityHidden(true)
-                    }
+            }
+            .frame(width: 64, height: 64)
+            .overlay(alignment: .bottomTrailing) {
+                if earned {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(Color.white)
+                        .frame(width: 21, height: 21)
+                        .background(Theme.success)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                        .offset(x: 2, y: 2)
+                } else {
+                    // 锁定态整格已经偏淡，锁标再浅就看不见了：
+                    // 用次要文字色 + 分隔线描边，保证「这枚还没拿到」一眼可读。
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(Theme.textSecondary)
+                        // 与「已获得」右上角的对勾同尺寸，两种状态的角标才对齐
+                        .frame(width: 21, height: 21)
+                        .background(Color.white)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(Theme.separator, lineWidth: 1))
+                        .offset(x: 2, y: 2)
+                        .accessibilityHidden(true)
                 }
-
-                Spacer(minLength: 8)
             }
 
             Text(entry.badge.name)
                 .font(.system(size: 15, weight: earned ? .semibold : .medium))
                 .foregroundColor(earned ? Theme.textPrimary : Theme.textSecondary)
                 .lineLimit(1)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
                 .padding(.top, 14)
 
             Text(conditionText(for: entry))
@@ -279,9 +277,11 @@ struct BadgesView: View {
                 .foregroundColor(Theme.textSecondary)
                 .lineLimit(2)
                 .lineSpacing(2)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
                 .padding(.top, 6)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(entry.badge.name)，\(earned ? "已获得" : "未获得")，\(conditionText(for: entry))")
@@ -582,7 +582,7 @@ final class BadgesStore {
         isLoading = true
         defer { isLoading = false }
         // 调试入口：-badgesempty 直接按空数据渲染「还没有徽章」
-        if ProcessInfo.processInfo.arguments.contains("-badgesempty") {
+        if LaunchArguments.all.contains("-badgesempty") {
             entries = []
             errorMessage = nil
             supplementalError = nil
@@ -765,8 +765,8 @@ final class BadgesStore {
             (Badge(id: 7, routeId: 3, name: "日出出发", imageUrl: nil, conditionDesc: "日出前出发完成通勤线", seq: 7), nil),
             (Badge(id: 8, routeId: 3, name: "百公里", imageUrl: nil, conditionDesc: "累计骑行 100 公里", seq: 8), nil)
         ]
-        if ProcessInfo.processInfo.arguments.contains("-badgeglobal") {
-            let earnedAt = ProcessInfo.processInfo.arguments.contains("-badgelocked")
+        if LaunchArguments.all.contains("-badgeglobal") {
+            let earnedAt = LaunchArguments.all.contains("-badgelocked")
                 ? nil
                 : "2026-10-12T08:20:00Z"
             samples.append((
@@ -849,13 +849,8 @@ struct BadgeDetailView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 16)
-                    .overlay(alignment: .top) {
-                        Rectangle().fill(Theme.separator).frame(height: 1)
-                    }
-                    .overlay(alignment: .bottom) {
-                        Rectangle().fill(Theme.separator).frame(height: 1)
-                    }
+                    .padding(16)
+                    .wellwayBandCard()
                     .padding(.top, 24)
                     .motionAppear(delay: 0.22)
 
@@ -985,8 +980,7 @@ struct BadgeDetailView: View {
                     .foregroundStyle(Theme.textSecondary)
                 Spacer(minLength: 0)
                 Text("\(progress.current)/\(progress.total)")
-                    .font(.system(size: 15, weight: .semibold))
-                    .monospacedDigit()
+                    .font(NumericType.display(15))
                     .foregroundStyle(Theme.textPrimary)
             }
             GeometryReader { geo in
@@ -1001,7 +995,8 @@ struct BadgeDetailView: View {
             }
             .frame(height: 6)
         }
-        .padding(.vertical, 16)
+        .padding(16)
+        .wellwayBandCard()
     }
 
     /// 进度卡：本路线打卡进度
@@ -1017,8 +1012,7 @@ struct BadgeDetailView: View {
                     .foregroundStyle(Theme.textSecondary)
                 Spacer(minLength: 0)
                 Text("\(checked)/\(total)")
-                    .font(.system(size: 15, weight: .semibold))
-                    .monospacedDigit()
+                    .font(NumericType.display(15))
                     .foregroundStyle(Theme.textPrimary)
             }
             .accessibilityElement(children: .ignore)
@@ -1058,10 +1052,8 @@ struct BadgeDetailView: View {
                 .frame(height: 6)
             }
         }
-        .padding(.vertical, 16)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
+        .padding(16)
+        .wellwayBandCard()
     }
 
     private var shareText: String {

@@ -27,6 +27,8 @@ targets:
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "1"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
     sources:
       - WELLWAY
     dependencies:
@@ -35,8 +37,8 @@ targets:
       path: WELLWAY/Resources/Info.plist
       properties:
         CFBundleDisplayName: WELL WAY
-        CFBundleShortVersionString: "1.0.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         ITSAppUsesNonExemptEncryption: false
         # 设计稿为黑白浅色稿,固定浅色模式,避免系统深色模式下出现黑边
         UIUserInterfaceStyle: Light
@@ -53,5 +55,6 @@ targets:
           - iosamap
           - baidumap
           - qqmap
+          - comgooglemaps
         SUPABASE_URL: https://hyfxpcwbhfgmtwjhcxdn.supabase.co
         SUPABASE_ANON_KEY: sb_publishable_wUdbrbEFBtWcLO86nk_nwA_vRyXnfp4

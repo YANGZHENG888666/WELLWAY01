@@ -235,6 +235,25 @@ struct Route: Codable, Identifiable, Hashable {
 }
 
 extension Route {
+    /// 自由骑行：不绑定后台路线，`ride_records.route_id` 写 nil。
+    /// 用一个固定的负数 id 只在本地串联骑行页/总结页，避免与真实路线主键冲突。
+    static let freeRide = Route(
+        id: -1,
+        name: "自由骑行",
+        startName: nil,
+        endName: nil,
+        distanceM: 0,
+        elevationM: 0,
+        difficulty: "",
+        durationMin: nil,
+        mapUrl: nil,
+        coverImageUrl: nil,
+        province: nil,
+        city: nil
+    )
+
+    var isFreeRide: Bool { id < 0 }
+
     /// 后台可上传封面图，旧数据可能只有 map_url；同时兼容绝对 URL 与 Storage 对象路径。
     var displayImageURL: URL? {
         for raw in [coverImageUrl, mapUrl] {
@@ -416,6 +435,23 @@ struct RideRecord: Codable, Identifiable, Hashable {
     let maxSpeedKmh: Double?
     let elevationGainM: Int
     let status: String
+    /// 以下为 0027 新增的细分统计；旧记录缺失时全部为 nil，展示层按「暂无」处理。
+    var movingS: Int? = nil
+    var stoppedS: Int? = nil
+    var restS: Int? = nil
+    var congestionS: Int? = nil
+    var stopCount: Int? = nil
+    var descentM: Int? = nil
+    var maxAltitudeM: Int? = nil
+    var minAltitudeM: Int? = nil
+    var maxSlopePct: Double? = nil
+    var nightDistanceM: Int? = nil
+    var curveCount: Int? = nil
+    var uTurnCount: Int? = nil
+    var hardAccelCount: Int? = nil
+    var hardBrakeCount: Int? = nil
+    var overspeedS: Int? = nil
+    var overspeedCount: Int? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, name, status
@@ -429,6 +465,22 @@ struct RideRecord: Codable, Identifiable, Hashable {
         case avgSpeedKmh = "avg_speed_kmh"
         case maxSpeedKmh = "max_speed_kmh"
         case elevationGainM = "elevation_gain_m"
+        case movingS = "moving_s"
+        case stoppedS = "stopped_s"
+        case restS = "rest_s"
+        case congestionS = "congestion_s"
+        case stopCount = "stop_count"
+        case descentM = "descent_m"
+        case maxAltitudeM = "max_altitude_m"
+        case minAltitudeM = "min_altitude_m"
+        case maxSlopePct = "max_slope_pct"
+        case nightDistanceM = "night_distance_m"
+        case curveCount = "curve_count"
+        case uTurnCount = "u_turn_count"
+        case hardAccelCount = "hard_accel_count"
+        case hardBrakeCount = "hard_brake_count"
+        case overspeedS = "overspeed_s"
+        case overspeedCount = "overspeed_count"
     }
 }
 
@@ -481,9 +533,11 @@ struct RidePointInsert: Encodable {
     let recordedAt: String
     /// 航向角(迁移 0019 新增列):为空则不发送该键，避免列不存在时整批插入失败
     var bearing: Double? = nil
+    /// 海拔(迁移 0027 新增列):同上，未迁移时整批插入不能带这个键
+    var altitude: Double? = nil
 
     enum CodingKeys: String, CodingKey {
-        case lat, lng, bearing
+        case lat, lng, bearing, altitude
         case rideId = "ride_id"
         case speedKmh = "speed_kmh"
         case recordedAt = "recorded_at"
@@ -497,6 +551,7 @@ struct RidePointInsert: Encodable {
         try c.encode(speedKmh, forKey: .speedKmh)
         try c.encode(recordedAt, forKey: .recordedAt)
         try c.encodeIfPresent(bearing, forKey: .bearing)
+        try c.encodeIfPresent(altitude, forKey: .altitude)
     }
 }
 
@@ -506,9 +561,10 @@ struct RidePoint: Decodable, Hashable {
     let lng: Double
     let speedKmh: Double?
     let recordedAt: String
+    var altitude: Double? = nil
 
     enum CodingKeys: String, CodingKey {
-        case lat, lng
+        case lat, lng, altitude
         case speedKmh = "speed_kmh"
         case recordedAt = "recorded_at"
     }

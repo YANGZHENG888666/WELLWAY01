@@ -1,9 +1,20 @@
 import SwiftUI
 
+/// 仅 Debug 构建读取启动参数，避免 Release 包暴露截图、假数据和故障注入入口。
+enum LaunchArguments {
+    static var all: [String] {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments
+        #else
+        []
+        #endif
+    }
+}
+
 /// 页面数字调试标注：启动参数 `-pagenumbers` 开启后，每个页面右上角显示设计稿编号，
 /// 编号对应 docs/PAGE-INDEX.md,方便按编号快速反馈问题。
 enum PageMarker {
-    static let enabled = ProcessInfo.processInfo.arguments.contains("-pagenumbers")
+    static let enabled = LaunchArguments.all.contains("-pagenumbers")
 }
 
 /// 右上角页号角标(设计稿编号),仅 `-pagenumbers` 启动时可见

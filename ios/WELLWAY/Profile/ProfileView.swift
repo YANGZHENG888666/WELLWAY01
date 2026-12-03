@@ -90,6 +90,10 @@ struct ProfileView: View {
                                         .offset(x: 1, y: 1)
                                 }
                             }
+                            // 头像圆形以外仍有透明的 76×76 方框：补上内容形状，
+                            // 让整块头像区域都可点，避免只点到圆内或相机角标才响应。
+                            .frame(width: 76, height: 76)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(SolidPressStyle())
                         .accessibilityLabel("更换头像")
@@ -103,7 +107,7 @@ struct ProfileView: View {
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(nickname)
-                                        .font(.system(size: 22, weight: .semibold))
+                                        .font(.system(size: 20, weight: .semibold))
                                         .foregroundColor(Theme.ink)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.7)
@@ -133,8 +137,9 @@ struct ProfileView: View {
 
                     if rideTotals != nil {
                         rideTotalsStrip
-                            .padding(.horizontal, 20)
-                            .padding(.top, 2)
+                            .wellwayBandCard()
+                            .padding(.horizontal, 16)
+                            .padding(.top, 8)
                             .motionAppear(delay: 0.08)
                     }
 
@@ -145,11 +150,11 @@ struct ProfileView: View {
                         } label: {
                             HStack(spacing: 12) {
                                 Text("邮箱")
-                                    .font(.system(size: 16))
+                                    .font(.system(size: 15))
                                     .foregroundColor(Theme.ink)
                                 Spacer(minLength: 8)
                                 Text(isBound ? "已绑定" : "未绑定")
-                                    .font(.system(size: 13))
+                                    .font(.system(size: 12))
                                     .foregroundColor(Theme.textSecondary)
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 12, weight: .semibold))
@@ -160,6 +165,10 @@ struct ProfileView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(RowPressStyle())
+
+                        menuRow("匿名主页") {
+                            RiderProfileView(profile: RiderProfileStore.shared.me, isSelf: true)
+                        }
                     }
                     .motionAppear(delay: 0.12)
 
@@ -172,9 +181,7 @@ struct ProfileView: View {
                     sectionTitle("骑行")
                     ledgerGroup {
                         menuRow("车辆") { MyVehiclesView() }
-                        ledgerDivider
                         menuRow("徽章") { BadgesView() }
-                        ledgerDivider
                         menuRow("骑行记录") { RecordsView() }
                     }
                     .motionAppear(delay: 0.20)
@@ -182,7 +189,6 @@ struct ProfileView: View {
                     sectionTitle("应用")
                     ledgerGroup {
                         menuRow("设置") { SettingsView() }
-                        ledgerDivider
                         menuRow("通知") { NotificationsView() }
                     }
                     .motionAppear(delay: 0.26)
@@ -194,7 +200,7 @@ struct ProfileView: View {
                             showSignOutConfirm = true
                         } label: {
                             Text("退出登录")
-                                .font(.system(size: 16))
+                                .font(.system(size: 15))
                                 .foregroundColor(Theme.ink)
                                 .padding(.horizontal, 20)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -203,13 +209,11 @@ struct ProfileView: View {
                         }
                         .buttonStyle(RowPressStyle())
 
-                        ledgerDivider
-
                         Button {
                             showDeleteConfirm = true
                         } label: {
                             Text("注销账号")
-                                .font(.system(size: 16))
+                                .font(.system(size: 15))
                                 .foregroundColor(Theme.danger)
                                 .padding(.horizontal, 20)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -218,17 +222,10 @@ struct ProfileView: View {
                         }
                         .buttonStyle(RowPressStyle())
                     }
-                    // 单独一组、没有小标题：补一条上分隔线，否则会被读成新的版块标题
-                    .overlay(alignment: .top) {
-                        Rectangle()
-                            .fill(Theme.separator)
-                            .frame(height: 1)
-                            .padding(.leading, 20)
-                    }
                     .padding(.top, 24)
                     .motionAppear(delay: 0.30)
                     // 调试：-profilebottom 滚到页尾，检查最后一行是否被悬浮 Tab 胶囊压住
-                    if ProcessInfo.processInfo.arguments.contains("-profilebottom") {
+                    if LaunchArguments.all.contains("-profilebottom") {
                         Color.clear.frame(height: 1).id("profile-bottom")
                     }
                 }
@@ -243,7 +240,7 @@ struct ProfileView: View {
             .onAppear {
                 // 调试：-accountdeleting 停在注销中浮层，复核 12pt 圆角与遮罩；
                 // 真实注销仍只从「永久删除」确认后进入。
-                if ProcessInfo.processInfo.arguments.contains("-accountdeleting") {
+                if LaunchArguments.all.contains("-accountdeleting") {
                     isDeletingAccount = true
                 }
                 Task { await loadRideTotals() }
@@ -251,11 +248,11 @@ struct ProfileView: View {
             .onAppear {
                 // 从子页返回时 ScrollView 会停在错误的偏移上（头像被页头裁掉），
                 // 回到这一页时把位置拉回顶部，保证头像与昵称完整可见。
-                guard !ProcessInfo.processInfo.arguments.contains("-profilebottom") else { return }
+                guard !LaunchArguments.all.contains("-profilebottom") else { return }
                 DispatchQueue.main.async { proxy.scrollTo("profile-top", anchor: .top) }
             }
             .task {
-                guard ProcessInfo.processInfo.arguments.contains("-profilebottom") else { return }
+                guard LaunchArguments.all.contains("-profilebottom") else { return }
                 // 首屏骑行合计是异步加载的，内容高度会在 1 秒内再变一次；
                 // 先等布局稳定，再连做两次兜底滚动，保证无论快速组还是 8 秒
                 // 慢速组都停在真正的页尾，而不是第一次滚动的中间态。
@@ -464,12 +461,14 @@ struct ProfileView: View {
 
     private func ledgerGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
+            .wellwayBandCard()
+            .padding(.horizontal, 16)
     }
 
     private func rowLabel(_ title: String) -> some View {
         HStack(spacing: 12) {
             Text(title)
-                .font(.system(size: 16))
+                .font(.system(size: 15))
                 .foregroundColor(Theme.ink)
             Spacer()
             Image(systemName: "chevron.right")
@@ -481,31 +480,16 @@ struct ProfileView: View {
         .contentShape(Rectangle())
     }
 
-    private var ledgerDivider: some View {
-        Rectangle()
-            .fill(Theme.separator)
-            .frame(height: 1)
-            .padding(.leading, 20)
-    }
-
     /// 分组标题：只承担层级，不与行标题抢字号
     // MARK: - 骑行合计
 
     private var rideTotalsStrip: some View {
         MetricRowLayout {
             totalsColumn(value: kmParts.value, unit: kmParts.unit, label: "总里程")
-            totalsDivider
             totalsColumn(value: rideCountText, unit: "", label: "骑行次数")
-            totalsDivider
             totalsColumn(value: durationParts.value, unit: durationParts.unit, label: "累计时长")
         }
         .frame(height: isShortScreen ? 62 : 68)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
             // 屏幕上是「11 分」，读屏要念「11 分钟」：单念「分」会被听成「十一分」的分数
@@ -525,7 +509,7 @@ struct ProfileView: View {
                 Text(value)
                     // 缺失值和记录页保持同一套：16pt medium + 3pt 基线偏移，
                     // 落在数字位上但明显比数据轻，不会读成第二个数据。
-                    .font(.system(size: missing ? 16 : 21, weight: missing ? .medium : .semibold).monospacedDigit())
+                    .font(NumericType.display(missing ? 16 : 21, bold: !missing))
                     .baselineOffset(missing ? 3 : 0)
                     .foregroundStyle(missing ? Theme.textSecondary : Theme.textPrimary)
                 if !unit.isEmpty {
@@ -539,13 +523,6 @@ struct ProfileView: View {
                 .foregroundStyle(Theme.textSecondary)
         }
         .frame(maxWidth: .infinity)
-    }
-
-    private var totalsDivider: some View {
-        Rectangle()
-            .fill(Theme.separator)
-            .frame(width: 1, height: 30)
-            .metricRowFixed()
     }
 
     private var kmParts: (value: String, unit: String, spokenUnit: String) {
@@ -614,7 +591,7 @@ struct ProfileView: View {
         Text(title)
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(Theme.textSecondary)
-            .padding(.leading, 20)
+            .padding(.leading, 36)
             .padding(.top, profileSectionTop)
             .padding(.bottom, 4)
     }

@@ -22,6 +22,7 @@ if (!url || !key) {
 
 const sb = createClient(url, key, { auth: { persistSession: false } });
 const BUCKET = 'admin-site';
+const CONTENT_TYPE = 'text/html; charset=utf-8';
 
 const { data: buckets } = await sb.storage.listBuckets();
 if (!buckets?.some((b) => b.name === BUCKET)) {
@@ -39,10 +40,12 @@ const html = readFileSync(
   new URL('../../admin/index.html', import.meta.url),
   'utf8'
 );
-// 用带 type 的 Blob 上传(与浏览器 File 行为一致,Content-Type 会写入对象元数据)
-const blob = new Blob([html], { type: 'text/html' });
+// Node 环境不会可靠地从 Blob.type 推导 Storage 的 Content-Type，必须显式传入
+const blob = new Blob([html], { type: CONTENT_TYPE });
 let { error } = await sb.storage.from(BUCKET).upload('index.html', blob, {
   upsert: true,
+  cacheControl: '60',
+  contentType: CONTENT_TYPE,
 });
 if (error) {
   console.error('上传失败:', error.message);
@@ -50,6 +53,9 @@ if (error) {
 }
 
 const { data } = sb.storage.from(BUCKET).getPublicUrl('index.html');
+// CDN 会按旧的 cache-control 缓存一段时间；带版本参数可立即读到最后一次上传的内容
+const versioned = `${data.publicUrl}?v=${Date.now()}`;
 console.log('后台公网地址:', data.publicUrl);
+console.log('立即生效地址(带版本参数):', versioned);
 const { data: info } = await sb.storage.from(BUCKET).info('index.html');
 console.log('对象完整元数据:', JSON.stringify(info));

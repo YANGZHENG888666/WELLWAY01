@@ -59,7 +59,7 @@ struct AuthView: View {
         }
         .task {
             // 调试：-guest 直接以匿名身份进入，便于验证新用户空车库
-            guard ProcessInfo.processInfo.arguments.contains("-guest") else { return }
+            guard LaunchArguments.all.contains("-guest") else { return }
             // 状态切到 loading 后本视图会被移除，必须用非结构化任务，避免请求被取消
             Task { await auth.signInAnonymously() }
         }
@@ -98,9 +98,9 @@ private struct AuthTopBar: View {
                 dismiss()
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(size: 18, weight: .bold))
                     .foregroundColor(.black)
-                .frame(width: 44, height: 44)
+                .frame(width: 48, height: 48)
                 .contentShape(Rectangle())
             }
             .buttonStyle(IconPressStyle())
@@ -208,8 +208,7 @@ private struct CodeBoxes: View {
                 HStack(spacing: gap) {
                     ForEach(0..<6, id: \.self) { index in
                         Text(digit(at: index))
-                            .font(.system(size: 22, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
+                            .font(NumericType.display(22))
                             .foregroundColor(error ? Theme.danger : Theme.textPrimary)
                             .frame(width: boxWidth, height: 52)
                             .background(Color.white)
@@ -251,15 +250,16 @@ private struct CodeBoxes: View {
     }
 }
 
-/// 返回箭头(Figma 注册页路径：M31 80 L25 74 L31 68,stroke 2 round,中心 (28,74))
+/// 返回箭头：视觉高 18pt（原 12pt 在真机上明显偏小），中心仍落在 (28,74)。
+/// 点击区域由外层 48pt frame 提供，不改变标题基线。
 struct BackChevron: View {
     var body: some View {
         Path { path in
-            path.move(to: CGPoint(x: 15, y: 18))
-            path.addLine(to: CGPoint(x: 9, y: 12))
-            path.addLine(to: CGPoint(x: 15, y: 6))
+            path.move(to: CGPoint(x: 17, y: 21))
+            path.addLine(to: CGPoint(x: 7, y: 12))
+            path.addLine(to: CGPoint(x: 17, y: 3))
         }
-        .stroke(Color.black, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+        .stroke(Color.black, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
     }
 }
 
@@ -339,7 +339,7 @@ private enum AuthDebugPrefill {
     static func value(for key: String) -> String? {
         #if DEBUG
         let prefix = key + "="
-        guard let raw = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix(prefix) }) else {
+        guard let raw = LaunchArguments.all.first(where: { $0.hasPrefix(prefix) }) else {
             return nil
         }
         return String(raw.dropFirst(prefix.count))
@@ -366,9 +366,9 @@ struct EmailSignupView: View {
     @State private var email = AuthDebugPrefill.value(for: "-signupemail") ?? ""
     @State private var code = ""
     /// 调试：-codelogincooldown 直接停在已验证码、冷却中的状态
-    @State private var step = ProcessInfo.processInfo.arguments.contains("-codelogincooldown") ? 1 : 0
+    @State private var step = LaunchArguments.all.contains("-codelogincooldown") ? 1 : 0
     @State private var isLoading = false
-    @State private var cooldown = ProcessInfo.processInfo.arguments.contains("-codelogincooldown") ? 20 : 0
+    @State private var cooldown = LaunchArguments.all.contains("-codelogincooldown") ? 20 : 0
     @State private var errorText: String?
     @State private var codeError = false
     @State private var kbActive = false
@@ -529,14 +529,15 @@ struct EmailSignupView: View {
             } label: {
                 BackChevron()
                     .frame(width: 24, height: 24)
-                    .frame(width: 44, height: 44)
+                    // 64×52 铺满页头：左缘贴齐屏幕，箭头视觉中心仍落在 x=32。
+                    .frame(width: 64, height: 52)
                     .contentShape(Rectangle())
             }
             .buttonStyle(IconPressStyle())
             .accessibilityLabel("返回")
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 8)
+        .padding(.trailing, 8)
         .frame(height: 52)
     }
 
@@ -569,7 +570,7 @@ struct EmailSignupView: View {
             Image("BrandMarkFull")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 54, height: 54)
+                .frame(width: 66, height: 63)
                 .accessibilityHidden(true)
             Text("好路当骑 同行当悉")
                 .font(.system(size: 22, weight: .bold))
@@ -663,7 +664,7 @@ struct EmailSignupView: View {
     }
 
     private func focusDebugFieldIfNeeded() {
-        guard ProcessInfo.processInfo.arguments.contains("-signupfocus") else { return }
+        guard LaunchArguments.all.contains("-signupfocus") else { return }
         Task {
             try? await Task.sleep(for: .milliseconds(700))
             emailFocused = true
@@ -888,14 +889,14 @@ struct PasswordLoginView: View {
             } label: {
                 BackChevron()
                     .frame(width: 24, height: 24)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 64, height: 52)
                     .contentShape(Rectangle())
             }
             .buttonStyle(IconPressStyle())
             .accessibilityLabel("返回")
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 8)
+        .padding(.trailing, 8)
         .frame(height: 52)
     }
 
@@ -904,7 +905,7 @@ struct PasswordLoginView: View {
             Image("BrandMarkFull")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 54, height: 54)
+                .frame(width: 66, height: 63)
                 .accessibilityHidden(true)
             Text("好路当骑 同行当悉")
                 .font(.system(size: 22, weight: .bold))
@@ -920,7 +921,7 @@ struct PasswordLoginView: View {
     }
 
     private func focusDebugFieldIfNeeded() {
-        guard ProcessInfo.processInfo.arguments.contains("-passwordloginfocus") else { return }
+        guard LaunchArguments.all.contains("-passwordloginfocus") else { return }
         Task {
             try? await Task.sleep(for: .milliseconds(700))
             emailFocused = true
@@ -960,20 +961,20 @@ struct ForgotPasswordView: View {
     @Environment(AuthManager.self) private var auth
     @Environment(\.dismiss) private var dismiss
 
-    @State private var email = ProcessInfo.processInfo.arguments.contains("-forgotcooldown")
-        || ProcessInfo.processInfo.arguments.contains("-forgotresend")
+    @State private var email = LaunchArguments.all.contains("-forgotcooldown")
+        || LaunchArguments.all.contains("-forgotresend")
         ? "rider@wellway.app" : ""
     @State private var code = ""
     @State private var newPassword = ""
     @State private var confirmPassword = ""
     /// 调试：-forgotstep2 直接停在「创建新密码」这一步；-forgotcooldown 停在验证码冷却态；
     /// -forgotresend 停在验证码重发可用态
-    @State private var step = ProcessInfo.processInfo.arguments.contains("-forgotstep2")
+    @State private var step = LaunchArguments.all.contains("-forgotstep2")
         ? 2
-        : (ProcessInfo.processInfo.arguments.contains("-forgotcooldown")
-            || ProcessInfo.processInfo.arguments.contains("-forgotresend")) ? 1 : 0
+        : (LaunchArguments.all.contains("-forgotcooldown")
+            || LaunchArguments.all.contains("-forgotresend")) ? 1 : 0
     @State private var isLoading = false
-    @State private var cooldown = ProcessInfo.processInfo.arguments.contains("-forgotcooldown") ? 20 : 0
+    @State private var cooldown = LaunchArguments.all.contains("-forgotcooldown") ? 20 : 0
     @State private var errorText: String?
     @State private var isResending = false
     @State private var keyboardVisible = false
@@ -1216,14 +1217,14 @@ struct ForgotPasswordView: View {
             } label: {
                 BackChevron()
                     .frame(width: 24, height: 24)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 64, height: 52)
                     .contentShape(Rectangle())
             }
             .buttonStyle(IconPressStyle())
             .accessibilityLabel("返回")
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 8)
+        .padding(.trailing, 8)
         .frame(height: 52)
     }
 
@@ -1232,7 +1233,7 @@ struct ForgotPasswordView: View {
             Image("BrandMarkFull")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 54, height: 54)
+                .frame(width: 66, height: 63)
                 .accessibilityHidden(true)
             Text("好路当骑 同行当悉")
                 .font(.system(size: 22, weight: .bold))
@@ -1250,7 +1251,7 @@ struct ForgotPasswordView: View {
     }
 
     private func focusDebugFieldIfNeeded() {
-        guard ProcessInfo.processInfo.arguments.contains("-forgotfocus") else { return }
+        guard LaunchArguments.all.contains("-forgotfocus") else { return }
         Task {
             try? await Task.sleep(for: .milliseconds(700))
             emailFocused = true

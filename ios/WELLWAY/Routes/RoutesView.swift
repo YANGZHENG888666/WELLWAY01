@@ -2,14 +2,89 @@ import SwiftUI
 import MapKit
 import UIKit
 import CoreImage
+import CoreLocation
+
+/// 行政区名归一化：去掉省市/自治区/自治州等后缀与末尾民族名，
+/// 让路线库里的「大理」「大理市」「大理白族自治州」能落到同一个筛选条件。
+private func normalizedAdministrativeName(_ value: String?) -> String {
+    var text = (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let suffixes = ["特别行政区", "维吾尔自治区", "壮族自治区", "回族自治区",
+                    "自治区", "自治州", "自治县", "地区", "盟", "省", "市", "区", "县"]
+    for suffix in suffixes where text.hasSuffix(suffix) {
+        text = String(text.dropLast(suffix.count))
+        break
+    }
+    if let range = text.range(of: "(?:[\\u4e00-\\u9fa5]{1,3}族)+$", options: .regularExpression) {
+        text.removeSubrange(range)
+    }
+    return text
+}
+
+/// 附近骑行动态 → 片区路线合集。直接把这个值交给 `fullScreenCover(item:)`，
+/// 避免同时改多个 @State 时，全屏页先读到旧的 nil 省市。
+struct NearbyRoutesDestination: Identifiable, Equatable {
+    let province: String?
+    let city: String?
+
+    var id: String { "\(province ?? "")|\(city ?? "")" }
+}
 
 /// 路线列表(Figma「路线列表-卡片模式」/「路线列表-列表模式」/「搜索无结果」)
 /// 统一白色主题：白底 + 白色圆角卡片(深色地图预览 + 白色轨迹 + 快慢翻滚动效)
 /// 卡片模式：纵向卡片流，向上滑动时卡片收缩淡出；列表模式：搜索框 + 省份/城市/难度/里程筛选
 struct RoutesView: View {
     @Environment(AuthManager.self) private var auth
+    /// 全局骑行会话：存在时交给 Tab 层承载 HUD，自由骑行也能收起后切页。
+    @Environment(ActiveRideCenter.self) private var rideCenter: ActiveRideCenter?
     /// 以 sheet 弹出时传入，用于显示右上角关闭按钮
     var onClose: (() -> Void)?
+    /// 从「附近骑行动态」进入时预置的省市筛选
+    var initialProvince: String?
+    var initialCity: String?
+    /// nil 时沿用旧规则：无 onClose =「路线」，有 onClose =「选择目的地」
+    var pageTitle: String?
+    /// 只有真正从出发页选目的地时才为 true，附近动态进入仍是纯浏览。
+    var picksDestination: Bool
+    /// 以系统 sheet（自带拖拽抓手）弹出时为 true。
+    /// sheet 的内安全区与全屏页不同，绝对定位的 compact 页头会顶到抓手上，
+    /// 这里改用普通布局把标题压在抓手下方。
+    var inSheet: Bool
+
+    init(onClose: (() -> Void)? = nil,
+         initialProvince: String? = nil,
+         initialCity: String? = nil,
+         pageTitle: String? = nil,
+         picksDestination: Bool = false,
+         inSheet: Bool = false) {
+        self.onClose = onClose
+        self.initialProvince = initialProvince
+        self.initialCity = initialCity
+        self.pageTitle = pageTitle
+        self.picksDestination = picksDestination
+        self.inSheet = inSheet
+
+        let provinceKey = normalizedAdministrativeName(initialProvince)
+        let cityKey = normalizedAdministrativeName(initialCity)
+        var provinceSelection = "全部"
+        var citySelection = "全部"
+        if !provinceKey.isEmpty,
+           let region = Self.regionOptions.first(where: {
+               let key = normalizedAdministrativeName($0.name)
+               return key == provinceKey || key.contains(provinceKey) || provinceKey.contains(key)
+           }) {
+            provinceSelection = region.name
+            if !cityKey.isEmpty {
+                citySelection = region.cities.first(where: {
+                    let key = normalizedAdministrativeName($0)
+                    return key == cityKey || key.contains(cityKey) || cityKey.contains(key)
+                }) ?? (initialCity ?? "全部")
+            }
+        } else if !cityKey.isEmpty {
+            citySelection = initialCity ?? "全部"
+        }
+        _provinceFilter = State(initialValue: provinceSelection)
+        _cityFilter = State(initialValue: citySelection)
+    }
 
     @State private var routes: [Route] = []
     @State private var checkpointsByRoute: [Int: [Checkpoint]] = [:]
@@ -25,14 +100,21 @@ struct RoutesView: View {
     @State private var showRouteCoordinatesUnavailable = false
 
     @State private var searchText = ""
+    /// 路线页两个分区：热门沿用原路线库；探索放自由骑行等新入口
+    /// 调试：-routesexplore 直接落探索分区，便于截图复检
+    @State private var section = LaunchArguments.all.contains("-routesexplore") ? "探索" : "热门"
+    @State private var showFreeRide = false
+    @State private var showFreeRideLocationDenied = false
     @State private var difficultyFilter = "全部"
     @State private var provinceFilter = "全部"
     @State private var cityFilter = "全部"
     @State private var distanceFilter = "不限"
     @State private var favorites: FavoritesStore?
     @State private var favoritesOnly = false
+    /// 自由骑行也要沿用本次选中的车型（透明车图 + 名称），不再用通用图标兜底。
+    @State private var defaultVehicle: (id: UUID, name: String, imageUrl: String?)?
     /// 全国 34 个省级行政区及对应地级市(筛选选项，与路线数据无关)
-    private let regions: [(name: String, cities: [String])] = [
+    private static let regionOptions: [(name: String, cities: [String])] = [
         ("北京", ["北京市"]),
         ("天津", ["天津市"]),
         ("河北", ["石家庄市", "唐山市", "秦皇岛市", "邯郸市", "邢台市", "保定市", "张家口市", "承德市", "沧州市", "廊坊市", "衡水市"]),
@@ -73,14 +155,10 @@ struct RoutesView: View {
     private var regionDisplay: String {
         if provinceFilter == "全部" { return "地区 全部" }
         if cityFilter == "全部" { return provinceFilter }
-        return "\(provinceFilter)·\(cityFilter)"
-    }
-
-    /// 路线库里的城市名通常不带「市」，筛选器来自行政区划表则带「市」。
-    /// 只统一末尾这个行政后缀，避免「北京市」永远匹配不到「北京」。
-    private func normalizedRegionName(_ value: String?) -> String {
-        let text = (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.hasSuffix("市") ? String(text.dropLast()) : text
+        if normalizedAdministrativeName(cityFilter) == normalizedAdministrativeName(provinceFilter) {
+            return provinceFilter
+        }
+        return "\(provinceFilter) \(cityFilter)"
     }
 
     private var filteredRoutes: [Route] {
@@ -89,14 +167,20 @@ struct RoutesView: View {
                 return false
             }
             let matchesDifficulty = difficultyFilter == "全部" || route.difficulty == difficultyFilter
-            let normalizedProvince = normalizedRegionName(provinceFilter)
-            let normalizedCity = normalizedRegionName(cityFilter)
+            let normalizedProvince = normalizedAdministrativeName(provinceFilter)
+            let normalizedCity = normalizedAdministrativeName(cityFilter)
+            let routeProvince = normalizedAdministrativeName(route.province)
+            let routeCity = normalizedAdministrativeName(route.city)
             let matchesProvince = provinceFilter == "全部"
-                || normalizedRegionName(route.province) == normalizedProvince
+                || routeProvince == normalizedProvince
+                || routeProvince.contains(normalizedProvince)
+                || normalizedProvince.contains(routeProvince)
                 || (route.startName ?? "").hasPrefix(normalizedProvince)
                 || (route.endName ?? "").hasPrefix(normalizedProvince)
             let matchesCity = cityFilter == "全部"
-                || normalizedRegionName(route.city) == normalizedCity
+                || routeCity == normalizedCity
+                || routeCity.contains(normalizedCity)
+                || normalizedCity.contains(routeCity)
                 || (route.startName ?? "").contains(normalizedCity)
                 || (route.endName ?? "").contains(normalizedCity)
             let km = Double(route.distanceM) / 1000
@@ -111,10 +195,10 @@ struct RoutesView: View {
             let keyword = searchText.trimmingCharacters(in: .whitespaces)
             // 搜索「北京市」也要能找到路线库里的「北京」。
             // 只输入「市」时归一化结果为空，不能因此匹配全部路线。
-            let regionKeyword = normalizedRegionName(keyword)
+            let regionKeyword = normalizedAdministrativeName(keyword)
             let matchesRegionKeyword = !regionKeyword.isEmpty
-                && (normalizedRegionName(route.province).localizedCaseInsensitiveContains(regionKeyword)
-                    || normalizedRegionName(route.city).localizedCaseInsensitiveContains(regionKeyword))
+                && (routeProvince.localizedCaseInsensitiveContains(regionKeyword)
+                    || routeCity.localizedCaseInsensitiveContains(regionKeyword))
             let matchesKeyword = keyword.isEmpty
                 || route.name.localizedCaseInsensitiveContains(keyword)
                 || matchesRegionKeyword
@@ -198,8 +282,13 @@ struct RoutesView: View {
 
                 VStack(spacing: 0) {
                     controls
-                    cardContent
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if section == "探索" {
+                        exploreContent
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        cardContent
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -212,6 +301,21 @@ struct RoutesView: View {
                     checkpoints: checkpointsByRoute[route.id] ?? []
                 )
             }
+            .fullScreenCover(isPresented: $showFreeRide) {
+                RidingView(
+                    route: .freeRide,
+                    checkpoints: [],
+                    vehicleId: defaultVehicle?.id,
+                    vehicleName: defaultVehicle?.name,
+                    vehicleImageUrl: defaultVehicle?.imageUrl
+                )
+            }
+            .wellwayDialog(
+                isPresented: $showFreeRideLocationDenied,
+                title: "需要定位权限",
+                message: "自由骑行依靠定位记录轨迹与里程。请到系统设置中允许 WellWay 使用定位后再试。",
+                buttons: [WellwayDialogButton(title: "知道了", role: .plain) {}]
+            )
             .wellwayDialog(
                 isPresented: $showRouteCoordinatesUnavailable,
                 title: "路线坐标未就绪",
@@ -219,13 +323,13 @@ struct RoutesView: View {
                 buttons: [WellwayDialogButton(title: "知道了", role: .plain) {}]
             )
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if showsFilteredEmptyAction {
+                if section == "热门", showsFilteredEmptyAction {
                     filteredEmptyAction
                         .padding(.horizontal, 20)
                         .padding(.top, 12)
                         .padding(.bottom, 8)
                         .background(Color.white)
-                } else if showsRouteEmptyAction {
+                } else if section == "热门", showsRouteEmptyAction {
                     routeEmptyAction
                         .padding(.horizontal, 20)
                         .padding(.top, 12)
@@ -241,6 +345,7 @@ struct RoutesView: View {
                 }
                 await load()
             }
+            .task { await loadDefaultVehicle() }
         .pageMark(
             errorMessage != nil ? 43
             : isLoading ? 63
@@ -306,46 +411,240 @@ struct RoutesView: View {
 
     // MARK: - 顶部控件
 
+    // MARK: - 探索分区
+
+    /// 探索＝不依赖具体路线库的玩法。首个入口是自由骑行：不选路线直接出发，
+    /// 轨迹与里程由定位实时记录，结束后照样进记录。
+    private var exploreContent: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                Button {
+                    startFreeRide()
+                } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "location.north.line.fill")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(Color.white)
+                            .frame(width: 52, height: 52)
+                            .background(Color.white.opacity(0.12))
+                            .clipShape(Circle())
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("自由骑行")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(Color.white)
+                            Text("不设终点，自动记录轨迹与里程")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color.white.opacity(0.72))
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.55))
+                            .accessibilityHidden(true)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity)
+                    .background(Theme.darkBackground)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(CardPressStyle(scale: 0.98))
+                .accessibilityLabel("自由骑行")
+                .accessibilityHint("不设终点，直接出发，自动记录轨迹与里程")
+
+                // 别人的路线需要公开的骑手轨迹数据，与当前匿名设计冲突，
+                // 宁可明确置灰也不放一个点不出结果的入口。
+                HStack(spacing: 14) {
+                    Image(systemName: "person.2")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(Theme.chevron)
+                        .frame(width: 52, height: 52)
+                        .background(Theme.lightField)
+                        .clipShape(Circle())
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Text("别人的路线")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(Theme.chevron)
+                            Text("即将开放")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Theme.textSecondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Theme.lightField)
+                                .clipShape(Capsule())
+                        }
+                        Text("看看附近骑友走过的路线")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.chevron)
+                    }
+                    Spacer(minLength: 8)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Theme.lightField, lineWidth: 1)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("别人的路线，即将开放")
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// 自由骑行必须能定位：已明确拒绝时直接提示去设置，别再弹一次系统框。
+    private func startFreeRide() {
+        let status = CLLocationManager().authorizationStatus
+        if status == .denied || status == .restricted {
+            showFreeRideLocationDenied = true
+            return
+        }
+        PermissionHelper.requestRidePermissions()
+        if let rideCenter {
+            rideCenter.begin(
+                route: .freeRide,
+                checkpoints: [],
+                vehicleId: defaultVehicle?.id,
+                vehicleName: defaultVehicle?.name,
+                vehicleImageUrl: defaultVehicle?.imageUrl
+            )
+            return
+        }
+        showFreeRide = true
+    }
+
+    /// 当前默认车辆：与出发页、路线详情页保持同一套取数口径。
+    private func loadDefaultVehicle() async {
+        guard let uid = auth.user?.id else {
+            defaultVehicle = nil
+            return
+        }
+        struct VehicleNames: Decodable {
+            let id: UUID
+            let nickname: String?
+            let model: NameRow?
+            let brand: NameRow?
+            struct NameRow: Decodable {
+                let name: String
+                let nameEn: String?
+                let imageUrl: String?
+                enum CodingKeys: String, CodingKey {
+                    case name
+                    case nameEn = "name_en"
+                    case imageUrl = "image_url"
+                }
+            }
+            enum CodingKeys: String, CodingKey {
+                case id, nickname
+                case model = "models"
+                case brand = "brands"
+            }
+        }
+        do {
+            let vehicles: [VehicleNames] = try await auth.client
+                .from("vehicles")
+                .select("id, nickname, models(name, image_url), brands(name, name_en)")
+                .eq("user_id", value: uid)
+                .order("is_default", ascending: false)
+                .order("created_at", ascending: false)
+                .execute()
+                .value
+            guard let first = vehicles.first else {
+                defaultVehicle = nil
+                return
+            }
+            let name = VehicleDisplayName.make(
+                brandName: first.brand?.name,
+                brandNameEn: first.brand?.nameEn,
+                rawModelName: first.model?.name,
+                nickname: first.nickname
+            )
+            defaultVehicle = (first.id, name, first.model?.imageUrl)
+        } catch {
+            defaultVehicle = nil
+        }
+    }
+
     private var controls: some View {
         VStack(spacing: 10) {
             // 与出发、我的统一使用 compact 页头；选择目的地模式右侧补关闭按钮。
-            ZStack(alignment: .topTrailing) {
-                DesignPageHeader(
-                    title: onClose == nil ? "路线" : "选择目的地",
-                    showsBack: false,
-                    compact: true
-                )
-                if onClose != nil {
-                    Button {
-                        onClose?()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(Color.black)
-                            .frame(width: 30, height: 30)
-                            .background(Theme.lightField)
-                            .clipShape(Circle())
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+            if inSheet {
+                HStack(spacing: 12) {
+                    Text(resolvedTitle)
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(Theme.textPrimary)
+                    Spacer(minLength: 0)
+                    if onClose != nil {
+                        closeButton
                     }
-                    .buttonStyle(CardPressStyle(scale: 0.94))
-                    .accessibilityLabel("关闭")
-                    .padding(.trailing, 16)
-                    // 与标题同一条基线：直接居中在 48pt 页头里会低 12pt 以上
-                    .offset(y: DesignPageHeader.compactTitleCenterY - 22)
+                }
+                .padding(.horizontal, 20)
+                // 系统抓手约占 16pt，标题从 24pt 起排，留出呼吸空间又不会把
+                // 搜索框推得太远。
+                .padding(.top, 24)
+                .padding(.bottom, 2)
+            } else {
+                ZStack(alignment: .topTrailing) {
+                    DesignPageHeader(
+                        title: resolvedTitle,
+                        showsBack: false,
+                        compact: true
+                    )
+                    if onClose != nil {
+                        closeButton
+                            // 只移动图标去对齐标题基线；48pt 热点本身留在 48pt 页头内。
+                            // 之前整体 offset 会把热点顶部推出页头，边缘 10pt 点不到。
+                            .offset(y: DesignPageHeader.compactTitleCenterY - 24)
+                            .frame(width: 48, height: 48)
+                            .contentShape(Rectangle())
+                            .padding(.trailing, 16)
+                    }
                 }
             }
 
-            // 没有路线可筛时，搜索与筛选只会制造可点但不产生结果的控件。
-            // 加载中也先不占位，等首批路线到达后一起出现，避免先亮后收的跳动。
-            if !routes.isEmpty {
+            // 热门＝路线库；探索＝自由骑行等玩法。从出发页「添加路线」进来时
+            // 只该挑一条路线，探索里的自由骑行不属于这个流程，整块分区切换都隐藏。
+            if !picksDestination {
+                DesignSegmentedControl(options: ["热门", "探索"], selection: $section)
+                    .frame(maxWidth: .infinity)
+            }
+            if (section == "热门" || picksDestination), !routes.isEmpty {
+                // 没有路线可筛时，搜索与筛选只会制造可点但不产生结果的控件。
+                // 加载中也先不占位，等首批路线到达后一起出现，避免先亮后收的跳动。
                 searchField
                 filterChips
             }
         }
-        .padding(.top, 4)
         .padding(.bottom, 8)
         .background(Color.white)
+    }
+
+    private var resolvedTitle: String {
+        pageTitle ?? (picksDestination ? "添加路线" : (onClose == nil ? "路线" : "选择目的地"))
+    }
+
+    private var closeButton: some View {
+        Button {
+            onClose?()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(Color.black)
+                .frame(width: 32, height: 32)
+                .background(Theme.lightField)
+                .clipShape(Circle())
+        }
+        .buttonStyle(CardPressStyle(scale: 0.94))
+        .accessibilityLabel("关闭")
     }
 
     /// 外观交给 `wellwaySearchFieldStyle()`，与车型库搜索框共用同一套高度、胶囊和内边距。
@@ -378,32 +677,32 @@ struct RoutesView: View {
     }
 
     private var filterChips: some View {
-        // 地区筛选可能变成「内蒙古·呼和浩特市」这类长文案；
-        // 固定 HStack 会把难度/里程挤到只剩省略号，改成横向滚动保留完整选项。
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 20) {
-                regionChip
-                filterChip("难度", selection: $difficultyFilter, options: ["全部", "简单", "中等", "困难"])
-                filterChip("里程", selection: $distanceFilter, options: ["不限", "20 km 内", "50 km 内", "100 km 内"])
-                favoriteChip
-            }
-            .padding(.horizontal, 20)
+        // 三项等宽圆角按钮铺满整行，左右贴齐内容边距：筛选入口一眼看全，
+        // 不再横向滚动；长地名在按钮内部省略，也不会把后两项挤出屏幕。
+        HStack(spacing: 8) {
+            regionChip
+            filterChip("难度", selection: $difficultyFilter, options: ["全部", "简单", "中等", "困难"])
+            filterChip("里程", selection: $distanceFilter, options: ["不限", "20 km 内", "50 km 内", "100 km 内"])
         }
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .padding(.horizontal, 20)
     }
 
     /// 地区筛选：下拉菜单(全部 + 34 省级，进入省份子菜单再选城市),纯文字无图标
     private var regionChip: some View {
-        AccessibleFilterMenu(
+        let active = provinceFilter != "全部"
+        return AccessibleFilterMenu(
             title: regionDisplay,
             accessibilityLabel: regionDisplay,
             accessibilityHint: "选择省份和城市",
             fontSize: 12,
             fontWeight: .bold,
-            color: provinceFilter != "全部" ? Theme.textPrimary : Theme.textSecondary,
+            color: active ? Color.white : Theme.textSecondary,
             menu: regionMenu
         )
-        .frame(height: 44)
+        .frame(maxWidth: .infinity)
+        .frame(height: 38)
+        .background(active ? Theme.textPrimary : Theme.chipBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private var regionMenu: UIMenu {
@@ -414,7 +713,7 @@ struct RoutesView: View {
             provinceFilter = "全部"
             cityFilter = "全部"
         }
-        let provinces = regions.map { region in
+        let provinces = Self.regionOptions.map { region in
             let allCities = UIAction(
                 title: "全部城市",
                 state: provinceFilter == region.name && cityFilter == "全部" ? .on : .off
@@ -434,26 +733,6 @@ struct RoutesView: View {
             return UIMenu(title: region.name, children: [allCities] + cities)
         }
         return UIMenu(children: [all] + provinces)
-    }
-
-    private var favoriteChip: some View {
-        Button {
-            favoritesOnly.toggle()
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: favoritesOnly ? "star.fill" : "star")
-                    .font(.system(size: 11, weight: .bold))
-                Text("收藏")
-                    .font(.system(size: 12, weight: .bold))
-            }
-            .foregroundStyle(favoritesOnly ? Theme.textPrimary : Theme.textSecondary)
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(CardPressStyle(scale: 0.96))
-        .accessibilityLabel("只看收藏路线")
-        .accessibilityValue(favoritesOnly ? "已开启" : "已关闭")
-        .accessibilityHint("显示或隐藏收藏的路线")
     }
 
     /// 把屏幕文案里的「20 km 内」换成读屏用的「20 公里内」，其余选项原样返回。
@@ -477,10 +756,13 @@ struct RoutesView: View {
             accessibilityHint: "筛选\(label)",
             fontSize: 12,
             fontWeight: .bold,
-            color: active ? Theme.textPrimary : Theme.textSecondary,
+            color: active ? Color.white : Theme.textSecondary,
             menu: UIMenu(children: actions)
         )
-        .frame(height: 44)
+        .frame(maxWidth: .infinity)
+        .frame(height: 38)
+        .background(active ? Theme.textPrimary : Theme.chipBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
 
@@ -491,7 +773,7 @@ struct RoutesView: View {
             checkpoints: checkpointsByRoute[route.id] ?? [],
             ridersCount: ridersByRoute[route.id] ?? 0,
             pageNumber: 83,
-            pickDestinationMode: onClose != nil,
+            pickDestinationMode: picksDestination,
             favoritesStore: favorites
         )
     }
@@ -511,7 +793,8 @@ struct RoutesView: View {
             }
             .padding(.horizontal, 20)
             .padding(.top, 6)
-            .padding(.bottom, 120)
+            // 添加路线是模态弹层，底下没有 Tab 栏，不需要给 Tab 栏预留 120pt。
+            .padding(.bottom, picksDestination ? 28 : 120)
         }
         .scrollBounceBehavior(.always, axes: .vertical)
         .modifier(RoutesBottomScrollEdgeEffect())
@@ -534,7 +817,7 @@ struct RoutesView: View {
         let province = route.province?.trimmingCharacters(in: .whitespaces) ?? ""
         let city = route.city?.trimmingCharacters(in: .whitespaces) ?? ""
         if !province.isEmpty, !city.isEmpty {
-            return province == city ? province : "\(province) · \(city)"
+            return province == city ? province : "\(province) \(city)"
         }
         if !province.isEmpty { return province }
         if !city.isEmpty { return city }
@@ -553,7 +836,7 @@ struct RoutesView: View {
         let distance = value + (spoken ? " 公里" : " km")
         return [regionText(route), distance, route.difficulty]
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            .joined(separator: " · ")
+            .joined(separator: "  ")
     }
 
     private func accessibilityText(_ route: Route) -> String {
@@ -566,11 +849,11 @@ struct RoutesView: View {
     // MARK: - 文案
 
     private func metaText(_ route: Route) -> String {
-        String(format: "%.1f km · 爬升 %d m · 难度 %@", Double(route.distanceM) / 1000, route.elevationM, route.difficulty)
+        String(format: "%.1f km  爬升 %d m  难度 %@", Double(route.distanceM) / 1000, route.elevationM, route.difficulty)
     }
 
     private func listMetaText(_ route: Route) -> String {
-        String(format: "%.1f km · 爬升 %d m", Double(route.distanceM) / 1000, route.elevationM)
+        String(format: "%.1f km  爬升 %d m", Double(route.distanceM) / 1000, route.elevationM)
     }
 
     /// 难度评级：简单 2 / 中等 3 / 困难 4(共 5 格，与设计稿难度文案一致)
@@ -605,7 +888,7 @@ struct RoutesView: View {
     // MARK: - 数据
 
     private func load() async {
-        let args = ProcessInfo.processInfo.arguments
+        let args = LaunchArguments.all
         if args.contains("-routesempty") {
             routes = []
             ridersByRoute = [:]
@@ -1070,11 +1353,11 @@ struct RouteMapFullscreenView: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundColor(.white)
-                            .frame(width: 34, height: 34)
+                            .frame(width: 36, height: 36)
                             .background(Color.black.opacity(0.42))
                             .clipShape(Circle())
                             .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
-                            .frame(width: 44, height: 44)
+                            .frame(width: 48, height: 48)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(CardPressStyle(scale: 0.94))
@@ -1110,7 +1393,7 @@ struct RouteMapFullscreenView: View {
                 }
                 .buttonStyle(SolidPressStyle())
 
-                Text("双指缩放 · 拖动地图")
+                Text("双指缩放，拖动地图")
                     .font(.system(size: 11))
                     .foregroundColor(.white.opacity(0.56))
                     .padding(.top, 14)
@@ -1352,6 +1635,9 @@ struct RouteThumbnailView: View {
     let checkpoints: [Checkpoint]
     /// 文字浮在右侧时给赛道留出左半屏；文字在图片下方时赛道居中
     var reservesTextArea: Bool = true
+    /// 出发页把路线名和元信息压在卡片底部时，把赛道整体上移，
+    /// 避免起终点标记落进渐变与文字区域。
+    var reservesBottomArea: Bool = false
     var loadsRemoteImage: Bool = true
 
     /// 后台上传的封面：下载完成后必须写回状态，否则首帧渲染不会刷新
@@ -1381,22 +1667,35 @@ struct RouteThumbnailView: View {
         trackUnitPoints(checkpoints.sorted { $0.seq < $1.seq })
     }
 
+    private func trackRect(in size: CGSize) -> CGRect {
+        if reservesTextArea {
+            return CGRect(
+                x: size.width * 0.075,
+                y: size.height * 0.18,
+                width: size.width * 0.50,
+                height: size.height * 0.64
+            )
+        }
+        if reservesBottomArea {
+            return CGRect(
+                x: size.width * 0.12,
+                y: size.height * 0.06,
+                width: size.width * 0.76,
+                height: size.height * 0.45
+            )
+        }
+        return CGRect(
+            x: size.width * 0.12,
+            y: size.height * 0.16,
+            width: size.width * 0.76,
+            height: size.height * 0.68
+        )
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
-            let rect = reservesTextArea
-                ? CGRect(
-                    x: size.width * 0.075,
-                    y: size.height * 0.18,
-                    width: size.width * 0.50,
-                    height: size.height * 0.64
-                )
-                : CGRect(
-                    x: size.width * 0.12,
-                    y: size.height * 0.16,
-                    width: size.width * 0.76,
-                    height: size.height * 0.68
-                )
+            let rect = trackRect(in: size)
 
             ZStack {
                 Theme.darkBackground

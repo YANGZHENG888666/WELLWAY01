@@ -91,7 +91,7 @@ struct VehicleAddView: View {
                     .disabled(isSaving || (modelId == nil && !isEditing))
                 }
 
-                if isEditing, let onDelete {
+                if isEditing, onDelete != nil {
                     Section {
                         Button(role: .destructive) {
                             confirmDelete = true

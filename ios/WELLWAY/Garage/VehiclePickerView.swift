@@ -8,9 +8,11 @@ struct VehiclePickerView: View {
     @Binding var selectedModelId: Int?
     var initialBrandId: Int? = nil
     /// 已经在「添加车辆」待添加列表里的车型 id。
-    /// 再加一次不会产生任何变化（上层绑定会去重），所以这些行要标成「已添加」并禁止点按，
-    /// 否则用户点了一辆已经加过的车，面板关掉、列表没变，读成「点了没反应」。
+    /// 这些行显示勾选态；再点一次应取消选择（交给 onRemoveExisting 从待添加列表移除），
+    /// 否则误触后只能退回上一页点「移除」，用户会以为勾选卡死。
     var existingModelIds: Set<Int> = []
+    /// 点按「已选」行时把它从待添加列表移除。为 nil 时（调试单车型入口）保持只读。
+    var onRemoveExisting: ((Int) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedBrandId: Int?
@@ -22,6 +24,9 @@ struct VehiclePickerView: View {
     @State private var isSubmittingBrandRequest = false
     @State private var showBrandRequestFailed = false
     @State private var brandRequestErrorMessage = "请检查网络后重试"
+    /// 本页内已点掉的「已添加」车型。即使调用方没传 onRemoveExisting，
+    /// 行本身也能立即退出勾选态，不会出现按不动的假开关。
+    @State private var locallyRemovedIds: Set<Int> = []
 
     private let types = ["全部", "跑车", "街车", "踏板", "巡航", "复古", "ADV", "越野", "旅行", "MINI"]
     private let displacements = ["全部", "250cc以下", "250-500cc", "500cc以上"]
@@ -129,7 +134,7 @@ struct VehiclePickerView: View {
         .ignoresSafeArea(edges: .top)
         .onAppear {
             if selectedBrandId == nil, let initialBrandId { selectedBrandId = initialBrandId }
-            let args = ProcessInfo.processInfo.arguments
+            let args = LaunchArguments.all
             if selectedBrandId == nil, args.contains("-pickerbrandempty") {
                 searchText = "不存在的品牌"
             }
@@ -269,17 +274,11 @@ struct VehiclePickerView: View {
     private func brandGroup(_ brands: [Brand], startIndex: Int) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(brands.enumerated()), id: \.element.id) { index, brand in
-                VStack(spacing: 0) {
-                    brandRow(brand)
-                    if index < brands.count - 1 {
-                        Rectangle()
-                            .fill(Theme.separator)
-                            .frame(height: 1)
-                    }
-                }
+                brandRow(brand)
                 .motionAppear(delay: min(0.04 + Double(startIndex + index) * 0.02, 0.18))
             }
         }
+        .wellwayBandCard()
     }
     private func brandRow(_ brand: Brand) -> some View {
         Button {
@@ -298,6 +297,7 @@ struct VehiclePickerView: View {
                     .foregroundStyle(Theme.chevron)
             }
             .frame(height: 54)
+            .padding(.horizontal, 14)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPressStyle())
@@ -320,18 +320,11 @@ struct VehiclePickerView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 0) {
                         ForEach(Array(modelsForBrand.enumerated()), id: \.element.id) { index, model in
-                            VStack(spacing: 0) {
-                                modelRow(model)
-                                if index < modelsForBrand.count - 1 {
-                                    Rectangle()
-                                        .fill(Theme.separator)
-                                        .frame(height: 1)
-                                        .padding(.leading, 102)
-                                }
-                            }
+                            modelRow(model)
                             .motionAppear(delay: min(0.04 + Double(index) * 0.02, 0.18))
                         }
                     }
+                    .wellwayBandCard()
                     .padding(.horizontal, 20)
                     .padding(.top, 4)
                     .padding(.bottom, 24)
@@ -384,27 +377,40 @@ struct VehiclePickerView: View {
         [model.displacementCc.map { "\($0)cc" },
          model.priceMin.map { "¥\($0.formatted())" }]
             .compactMap { $0 }
-            .joined(separator: " · ")
+            .joined(separator: "  ")
     }
 
     private func modelRow(_ model: VehicleModel) -> some View {
         let selected = selectedModelId == model.id
-        let alreadyAdded = existingModelIds.contains(model.id)
+        let alreadyAdded = existingModelIds.contains(model.id) && !locallyRemovedIds.contains(model.id)
         return Button {
-            guard !alreadyAdded else { return }
             Haptics.selection()
+            if alreadyAdded {
+                // 已选行再点一次＝取消选择。之前这里直接 return 且整行 disabled，
+                // 误触后没有任何退路。
+                locallyRemovedIds.insert(model.id)
+                onRemoveExisting?(model.id)
+                return
+            }
+            if selected {
+                // 高亮但尚未进入待添加列表（例如外部传入初始选中）时，
+                // 再点同一行同样应能取消，避免出现只读的勾选态。
+                selectedModelId = nil
+                return
+            }
+            // 重新选回刚取消的车型时恢复「已选」徽标。
+            locallyRemovedIds.remove(model.id)
             selectedModelId = model.id
             // 选中即结束搜索：收起键盘让确认栏回到常规位置，列表保留当前筛选结果。
             searchFocused = false
         } label: {
             HStack(spacing: 12) {
                 ModelThumbnail(model: model, size: 72)
-                    .opacity(alreadyAdded ? 0.45 : 1)
 
                 VStack(alignment: .leading, spacing: 5) {
                     Text(model.displayName(removingBrand: garage.brands.first { $0.id == model.brandId }))
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(alreadyAdded ? Theme.textSecondary : Theme.textPrimary)
+                        .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     Text(modelMeta(model))
@@ -416,11 +422,10 @@ struct VehiclePickerView: View {
 
                 // 未选中也给出可点击的圆形提示，避免「多选」入口不可发现
                 if alreadyAdded {
-                    // 已经在待添加列表里：状态用文字说清楚，不再给一个按不动的圆圈
-                    // 「已添加」会被读成已经进了车库；这里只是进了本页的待添加列表。
-                    Text("已选")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textSecondary)
+                    // 选中态只留对号，不再重复写「已选」；对号本身就是开关状态。
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(Theme.textPrimary)
                 } else if selected {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 20))
@@ -431,14 +436,14 @@ struct VehiclePickerView: View {
                         .frame(width: 20, height: 20)
                 }
             }
-            // 与搜索框、筛选条和车辆列表共用 20pt 页边距；
-            // 这里不再加行内缩进，否则车型图会比其他列表标题明显右移。
+            // 列表外仍保留 20pt 页边距，行内 14pt 只用于避开色块圆角。
             .frame(height: 92)
+            .padding(.horizontal, 14)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPressStyle())
-        .disabled(alreadyAdded)
-        .accessibilityHint(alreadyAdded ? "这辆车已在待添加列表里" : "")
+        .accessibilityAddTraits(alreadyAdded ? .isSelected : [])
+        .accessibilityHint(alreadyAdded ? "轻点取消选择" : "")
     }
 
     private var confirmBar: some View {

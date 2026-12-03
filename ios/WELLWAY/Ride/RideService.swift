@@ -15,6 +15,14 @@ private struct RideRecordStatusRow: Decodable {
     let status: String
 }
 
+private struct NearbySharePreferenceRow: Decodable {
+    let nearbyShareEnabled: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case nearbyShareEnabled = "nearby_share_enabled"
+    }
+}
+
 /// 一次骑行结束后的总结
 struct RideSummary {
     let record: RideRecord?
@@ -28,6 +36,17 @@ struct RideSummary {
     /// 记录已建起来、只是收尾没写完时才谈得上「重试同步」；
     /// 记录本身没创建成功时，重试没有可补写的对象，不能给用户假希望
     var canRetrySave: Bool = false
+    /// 本次骑行过程中本地累计的最高速与爬升。云端统计失败/回填为 0 时用它兜底。
+    var localMaxSpeedKmh: Double = 0
+    var localElevationGainM: Int = 0
+    /// 按公里切分的配速；轨迹不足 300 米时为空
+    var splits: [RideSplit] = []
+    /// 按瞬时速度分档的整段画像：风格、占比、速度曲线
+    var speedProfile: RideSpeedProfile = .empty
+    /// 本次骑行的细分统计（节奏、山路、安全）
+    var analysis: RideAnalysis = .empty
+    /// 按里程展开的海拔采样，用于总结页的海拔曲线；没有海拔数据时留空。
+    var elevationProfile: [RideElevationPoint] = []
 }
 
 /// 骑行引擎：后台定位 → 轨迹点 → 打卡判定 → 结束保存 → 徽章发放
@@ -48,7 +67,10 @@ final class RideService: NSObject, CLLocationManagerDelegate {
 
     private(set) var phase: RidePhase = .idle
     private(set) var speedKmh: Double = 0
+    private(set) var maxSpeedKmh: Double = 0
     private(set) var distanceM: Double = 0
+    /// 按相邻定位点海拔正差累计，单次跳变超过 30m 视为 GPS 漂移跳过
+    private(set) var elevationGainM: Double = 0
     private(set) var durationS: Int = 0
     private(set) var lastLat: Double?
     private(set) var lastLng: Double?
@@ -61,15 +83,22 @@ final class RideService: NSObject, CLLocationManagerDelegate {
 
     /// 云端表是否已加 bearing / trip_id 等新列(迁移未执行时自动降级)
     @ObservationIgnored private var supportsExtras: Bool?
+    /// ride_points.altitude（迁移 0027）
+    @ObservationIgnored private var supportsAltitude: Bool?
+    /// ride_records 细分统计列（迁移 0027）
+    @ObservationIgnored private var supportsAnalytics: Bool?
     private var rideId: UUID?
     private var startedAt = Date()
     private var lastLocation: CLLocation?
+    private var lastAltitudeM: Double?
     private var lastBearing: Double?
     private var pendingPoints: [RidePointInsert] = []
     private var pendingCheckins: [RideCheckinInsert] = []
     /// 轨迹样本与 track 同步增长，快照需要原始时间戳，不能只留坐标
     private var trackSamples: [RideTrackSample] = []
     private var lastSnapshotAt = Date.distantPast
+    /// 结束骑行时算一次，所有收尾路径共用同一份结果
+    private var finalAnalysis = RideAnalysis.empty
     private var ticker: Task<Void, Never>?
     private var presenceTask: Task<Void, Never>?
     /// 已结算的骑行秒数。进入后台时 ticker 可能被挂起，不能靠每秒 +1 计时；
@@ -79,6 +108,15 @@ final class RideService: NSObject, CLLocationManagerDelegate {
     /// 上一轮同路线匿名骑手数，用于检测是否有人新加入
     private var lastCompanionCount = 0
     private var companionsPrimed = false
+    /// 「参与附近动态」开关。关闭时不上报 ride_presence，也不会被别人的统计看见。
+    private var nearbyShareEnabled = false
+    private var nearbyShareKnown = false
+    private var nearbyShareCheckedAt = Date.distantPast
+    private var presenceUploaded = false
+
+    /// 自由骑行：没有具体路线，里程全靠实时定位累计。
+    /// 记录不挂 route_id，也不参与路线徽章 / 同路骑手 / 行程计划。
+    private var isFreeRide: Bool { route.isFreeRide }
 
     init(
         client: SupabaseClient,
@@ -118,6 +156,10 @@ final class RideService: NSObject, CLLocationManagerDelegate {
         trackSamples.removeAll()
         startedAt = Date()
         distanceM = 0
+        elevationGainM = 0
+        maxSpeedKmh = 0
+        finalAnalysis = .empty
+        lastAltitudeM = nil
         durationS = 0
         settledDurationS = 0
         segmentStartedAt = Date()
@@ -130,7 +172,7 @@ final class RideService: NSObject, CLLocationManagerDelegate {
         // 先建骑行记录(状态 riding),后续轨迹都挂到它下面
         let insert = RideRecordInsert(
             userId: userId,
-            routeId: route.id,
+            routeId: isFreeRide ? nil : route.id,
             vehicleId: vehicleId,
             startedAt: isoFormatter.string(from: startedAt),
             endedAt: isoFormatter.string(from: startedAt),
@@ -154,10 +196,11 @@ final class RideService: NSObject, CLLocationManagerDelegate {
         startTicker()
         await probeSchemaSupport()
         persistSnapshot(force: true)
-        if let tripId = TripSession.shared.tripId {
+        // 自由骑行没有路线也没有行程计划：不参与同路统计，也不写在线位置。
+        if !isFreeRide, let tripId = TripSession.shared.tripId {
             _ = await TripService.updateStatus(client, tripId: tripId, status: "riding")
         }
-        startPresenceReporting()
+        if !isFreeRide { startPresenceReporting() }
     }
 
     /// 冷启动恢复：复用原 rideId 和开始时间，不重复建记录。
@@ -170,6 +213,9 @@ final class RideService: NSObject, CLLocationManagerDelegate {
 
         startedAt = session.startedAt
         distanceM = session.distanceM
+        elevationGainM = session.elevationGainM ?? 0
+        maxSpeedKmh = session.maxSpeedKmh ?? 0
+        lastAltitudeM = nil
         settledDurationS = TimeInterval(session.durationS)
         durationS = session.durationS
         speedKmh = 0
@@ -198,7 +244,7 @@ final class RideService: NSObject, CLLocationManagerDelegate {
             segmentStartedAt = Date()
             manager.startUpdatingLocation()
             startTicker()
-            startPresenceReporting()
+            if !isFreeRide { startPresenceReporting() }
         } else {
             segmentStartedAt = nil
         }
@@ -225,7 +271,7 @@ final class RideService: NSObject, CLLocationManagerDelegate {
     private func createRestoredRecord() async {
         let insert = RideRecordInsert(
             userId: userId,
-            routeId: route.id,
+            routeId: isFreeRide ? nil : route.id,
             vehicleId: vehicleId,
             startedAt: isoFormatter.string(from: startedAt),
             endedAt: isoFormatter.string(from: Date()),
@@ -271,7 +317,8 @@ final class RideService: NSObject, CLLocationManagerDelegate {
                 lng: $0.lng,
                 speedKmh: $0.speedKmh,
                 recordedAt: isoFormatter.string(from: $0.recordedAt),
-                bearing: supportsExtras == true ? $0.bearing : nil
+                bearing: supportsExtras == true ? $0.bearing : nil,
+                altitude: supportsAltitude == true ? $0.altitude : nil
             )
         }
         if !pendingPoints.isEmpty {
@@ -283,9 +330,12 @@ final class RideService: NSObject, CLLocationManagerDelegate {
     /// 因此按时间倒序取尾部再反转，足够覆盖绝大多数单次骑行。
     private func loadRecentTrack() async {
         guard let rideId else { return }
+        let columns = supportsAltitude == true
+            ? "lat, lng, speed_kmh, recorded_at, altitude"
+            : "lat, lng, speed_kmh, recorded_at"
         let points: [RidePoint] = (try? await client
             .from("ride_points")
-            .select("lat, lng, speed_kmh, recorded_at")
+            .select(columns)
             .eq("ride_id", value: rideId)
             .order("recorded_at", ascending: false)
             .limit(1000)
@@ -299,7 +349,8 @@ final class RideService: NSObject, CLLocationManagerDelegate {
                 lng: point.lng,
                 recordedAt: date,
                 speedKmh: point.speedKmh ?? 0,
-                bearing: nil
+                bearing: nil,
+                altitude: point.altitude
             )
         }
         guard let serverLast = sorted.last else { return }
@@ -330,7 +381,8 @@ final class RideService: NSObject, CLLocationManagerDelegate {
                 lng: insert.lng,
                 recordedAt: date,
                 speedKmh: insert.speedKmh,
-                bearing: insert.bearing
+                bearing: insert.bearing,
+                altitude: insert.altitude
             )
         }
         return ActiveRideSession(
@@ -347,7 +399,9 @@ final class RideService: NSObject, CLLocationManagerDelegate {
             distanceM: distanceM,
             track: Array(trackSamples.suffix(2000)),
             pendingPoints: Array(pending.suffix(5000)),
-            checkedCheckpointIds: Array(checkedCheckpointIds)
+            checkedCheckpointIds: Array(checkedCheckpointIds),
+            maxSpeedKmh: maxSpeedKmh,
+            elevationGainM: elevationGainM
         )
     }
 
@@ -374,6 +428,11 @@ final class RideService: NSObject, CLLocationManagerDelegate {
         phase = .paused
         persistSnapshot(force: true)
         manager.stopUpdatingLocation()
+        // 附近骑行动态只统计「正在录制轨迹」的用户：一暂停就立即退出聚合，
+        // 不等 120 秒心跳过期，避免暂停中仍被显示成「正在骑行」。
+        presenceTask?.cancel()
+        presenceTask = nil
+        Task { await removePresence() }
         // 暂停后不再收定位，speedKmh 会停在暂停前那一秒：暂停页上继续顶着
         // 「48 km/h」的大数字，读起来像还在骑行。速度归零，时长由 ticker 的
         // phase 判断自动冻结，两处口径一致。
@@ -387,12 +446,19 @@ final class RideService: NSObject, CLLocationManagerDelegate {
         segmentStartedAt = Date()
         manager.startUpdatingLocation()
         persistSnapshot(force: true)
+        if !isFreeRide { startPresenceReporting() }
     }
 
     /// 结束骑行：保存轨迹/打卡 → 重算统计 → 发放徽章 → 返回总结
     func end() async -> RideSummary {
         settleDuration()
         segmentStartedAt = nil
+        let manualPauseS = max(Int(Date().timeIntervalSince(startedAt)) - durationS, 0)
+        finalAnalysis = RideAnalyzer.analyze(
+            samples: trackSamples,
+            durationS: durationS,
+            manualPauseS: manualPauseS
+        )
         // 先把最终里程/时长写进快照，再离开 riding 状态。
         // 云端收尾失败时保留快照，下次冷启动还能补存这次骑行；
         // 只有确认同步成功后才清除，避免静默丢记录。
@@ -436,7 +502,13 @@ final class RideService: NSObject, CLLocationManagerDelegate {
             saveWarning: rideId == nil
                 ? "骑行记录未能创建，本次轨迹与打卡没有保存"
                 : "网络较慢，记录尚未同步完成，返回后可在骑行总结中重试",
-            canRetrySave: rideId != nil
+            canRetrySave: rideId != nil,
+            localMaxSpeedKmh: maxSpeedKmh,
+            localElevationGainM: Int(elevationGainM.rounded()),
+            splits: RideSplitBuilder.splits(from: trackSamples),
+            speedProfile: RideSpeedAnalyzer.profile(samples: trackSamples),
+            analysis: finalAnalysis,
+            elevationProfile: RideAnalyzer.elevationProfile(samples: trackSamples)
         )
     }
 
@@ -451,7 +523,7 @@ final class RideService: NSObject, CLLocationManagerDelegate {
     private func performCompletion(endedAt: String) async -> RideSummary? {
         await removePresence()
         // 行程结束：不再参与附近骑手统计
-        if let tripId = TripSession.shared.tripId {
+        if !isFreeRide, let tripId = TripSession.shared.tripId {
             _ = await TripService.updateStatus(client, tripId: tripId, status: "finished")
             TripSession.shared.tripId = nil
         }
@@ -464,7 +536,13 @@ final class RideService: NSObject, CLLocationManagerDelegate {
                 awardedBadge: nil,
                 allCheckpointsDone: false,
                 track: track,
-                saveWarning: "骑行记录未能创建，本次轨迹与打卡没有保存"
+                saveWarning: "骑行记录未能创建，本次轨迹与打卡没有保存",
+                localMaxSpeedKmh: maxSpeedKmh,
+                localElevationGainM: Int(elevationGainM.rounded()),
+                splits: RideSplitBuilder.splits(from: trackSamples),
+                speedProfile: RideSpeedAnalyzer.profile(samples: trackSamples),
+                analysis: finalAnalysis,
+                elevationProfile: RideAnalyzer.elevationProfile(samples: trackSamples)
             )
         }
 
@@ -508,11 +586,33 @@ final class RideService: NSObject, CLLocationManagerDelegate {
             }
         }
 
-        try? await client.rpc("recalculate_ride_stats", params: ["p_ride_id": rideId.uuidString]).execute()
+        _ = try? await client.rpc("recalculate_ride_stats", params: ["p_ride_id": rideId.uuidString]).execute()
+
+        if supportsAnalytics == true, trackSamples.count >= 2 {
+            _ = try? await client.from("ride_records")
+                .update(RideAnalysisUpdate(analysis: finalAnalysis))
+                .eq("id", value: rideId)
+                .execute()
+        }
+
+        // 海拔只在本地采集，服务端重算不会回填爬升；最高速也以本地 GPS 峰值为准。
+        // 写失败不影响总结页，展示层会用 localMaxSpeedKmh / localElevationGainM 兜底。
+        if maxSpeedKmh > 0 {
+            _ = try? await client.from("ride_records")
+                .update(["max_speed_kmh": maxSpeedKmh])
+                .eq("id", value: rideId)
+                .execute()
+        }
+        if elevationGainM >= 1 {
+            _ = try? await client.from("ride_records")
+                .update(["elevation_gain_m": Int(elevationGainM.rounded())])
+                .eq("id", value: rideId)
+                .execute()
+        }
 
         // 兜底：无 GPS 轨迹点时统计为 0,用本地计时补上骑行时长
         if durationS > 0 {
-            try? await client.from("ride_records")
+            _ = try? await client.from("ride_records")
                 .update(["duration_s": durationS])
                 .eq("id", value: rideId)
                 .eq("duration_s", value: 0)
@@ -521,9 +621,11 @@ final class RideService: NSObject, CLLocationManagerDelegate {
 
         var record: RideRecord?
         do {
+            let columns = "id, user_id, route_id, vehicle_id, started_at, ended_at, distance_m, duration_s, avg_speed_kmh, max_speed_kmh, elevation_gain_m, status"
+                + (supportsAnalytics == true ? RideAnalysisUpdate.selectColumns : "")
             record = try await client
                 .from("ride_records")
-                .select("id, user_id, route_id, vehicle_id, started_at, ended_at, distance_m, duration_s, avg_speed_kmh, max_speed_kmh, elevation_gain_m, status")
+                .select(columns)
                 .eq("id", value: rideId)
                 .single()
                 .execute()
@@ -533,11 +635,12 @@ final class RideService: NSObject, CLLocationManagerDelegate {
             record = localSummaryRecord(id: rideId, endedAt: endedAt)
         }
 
+        let rideTitle = isFreeRide ? "自由骑行" : route.name
         if saveWarning == nil, !NotificationHelper.isForeground && NotificationHelper.isEnabled("notifyRide") {
             if let record, !record.hasRecordedTrack {
-                NotificationHelper.post(title: "骑行已结束", body: "\(route.name) 本次未记录有效轨迹")
+                NotificationHelper.post(title: "骑行已结束", body: "\(rideTitle) 本次未记录有效轨迹")
             } else {
-                NotificationHelper.post(title: "骑行完成", body: "\(route.name) 骑行已保存，去查看轨迹总结吧")
+                NotificationHelper.post(title: "骑行完成", body: "\(rideTitle) 骑行已保存，去查看轨迹总结吧")
             }
         }
 
@@ -547,7 +650,7 @@ final class RideService: NSObject, CLLocationManagerDelegate {
             awarded = try await Self.awardBadgeIfNeeded(
                 client: client,
                 userId: userId,
-                routeId: route.id,
+                routeId: isFreeRide ? nil : route.id,
                 rideId: rideId,
                 allCheckpointsDone: allDone
             )
@@ -562,7 +665,13 @@ final class RideService: NSObject, CLLocationManagerDelegate {
             allCheckpointsDone: allDone,
             track: track,
             saveWarning: saveWarning,
-            canRetrySave: true
+            canRetrySave: true,
+            localMaxSpeedKmh: maxSpeedKmh,
+            localElevationGainM: Int(elevationGainM.rounded()),
+            splits: RideSplitBuilder.splits(from: trackSamples),
+            speedProfile: RideSpeedAnalyzer.profile(samples: trackSamples),
+            analysis: finalAnalysis,
+            elevationProfile: RideAnalyzer.elevationProfile(samples: trackSamples)
         )
     }
 
@@ -571,7 +680,7 @@ final class RideService: NSObject, CLLocationManagerDelegate {
     static func awardBadgeIfNeeded(
         client: SupabaseClient,
         userId: UUID,
-        routeId: Int,
+        routeId: Int?,
         rideId: UUID,
         allCheckpointsDone: Bool
     ) async throws -> Badge? {
@@ -584,7 +693,8 @@ final class RideService: NSObject, CLLocationManagerDelegate {
         let ownedIds = Set(owned.map(\.badgeId))
 
         var target: Badge?
-        if allCheckpointsDone {
+        // 自由骑行没有 route_id：跳过路线徽章，直接落到「新手首骑」这类全局徽章。
+        if allCheckpointsDone, let routeId {
             let routeBadges: [Badge] = try await client
                 .from("badges")
                 .select("id, route_id, name, image_url, condition_desc, seq")
@@ -625,7 +735,7 @@ final class RideService: NSObject, CLLocationManagerDelegate {
         return RideRecord(
             id: id,
             userId: userId,
-            routeId: route.id,
+            routeId: isFreeRide ? nil : route.id,
             vehicleId: vehicleId,
             name: nil,
             startedAt: isoFormatter.string(from: startedAt),
@@ -633,8 +743,8 @@ final class RideService: NSObject, CLLocationManagerDelegate {
             distanceM: Int(distanceM.rounded()),
             durationS: seconds,
             avgSpeedKmh: averageSpeed,
-            maxSpeedKmh: nil,
-            elevationGainM: 0,
+            maxSpeedKmh: maxSpeedKmh > 0 ? maxSpeedKmh : nil,
+            elevationGainM: Int(elevationGainM.rounded()),
             status: "completed"
         )
     }
@@ -665,6 +775,12 @@ final class RideService: NSObject, CLLocationManagerDelegate {
                         .update(["ended_at": endedAt, "status": "completed"])
                         .eq("id", value: rideId)
                         .execute()
+                    if self.supportsAnalytics == true, self.trackSamples.count >= 2 {
+                        _ = try? await self.client.from("ride_records")
+                            .update(RideAnalysisUpdate(analysis: self.finalAnalysis))
+                            .eq("id", value: rideId)
+                            .execute()
+                    }
                     ActiveRideSessionStore.clear()
                     self.errorMessage = nil
                     return true
@@ -700,7 +816,9 @@ final class RideService: NSObject, CLLocationManagerDelegate {
         lastLat = loc.coordinate.latitude
         lastLng = loc.coordinate.longitude
         if loc.speed >= 0 {
-            speedKmh = min(loc.speed * 3.6, 300)
+            let kmh = min(loc.speed * 3.6, 300)
+            speedKmh = kmh
+            maxSpeedKmh = max(maxSpeedKmh, kmh)
         }
         // CoreLocation 正北会给 360.0(而非 0),统一归一到 [0,360),否则读取方按角度区间判断会漏掉正北
         if loc.course >= 0 { lastBearing = loc.course.truncatingRemainder(dividingBy: 360) }
@@ -715,6 +833,17 @@ final class RideService: NSObject, CLLocationManagerDelegate {
         // 定位跳变过滤：相邻定位点位移超过 300m 视为漂移/异常(如首次修复错误),跳过该点，不累计里程也不记录轨迹
         guard delta <= 300 else { return }
 
+        // 海拔正差累计爬升。垂直精度无效或单次跳变过大(GPS 漂移)都不计入。
+        if loc.verticalAccuracy > 0, loc.altitude.isFinite {
+            if let lastAltitude = lastAltitudeM {
+                let climb = loc.altitude - lastAltitude
+                if climb > 0, climb <= 30 { elevationGainM += climb }
+                if abs(climb) <= 30 { lastAltitudeM = loc.altitude }
+            } else {
+                lastAltitudeM = loc.altitude
+            }
+        }
+
         if delta > 2 {
             distanceM += delta
         }
@@ -724,7 +853,8 @@ final class RideService: NSObject, CLLocationManagerDelegate {
             lng: loc.coordinate.longitude,
             recordedAt: loc.timestamp,
             speedKmh: speedKmh,
-            bearing: lastBearing
+            bearing: lastBearing,
+            altitude: loc.verticalAccuracy > 0 && loc.altitude.isFinite ? loc.altitude : nil
         ))
 
         guard let rideId else {
@@ -737,7 +867,8 @@ final class RideService: NSObject, CLLocationManagerDelegate {
             lng: loc.coordinate.longitude,
             speedKmh: speedKmh,
             recordedAt: isoFormatter.string(from: loc.timestamp),
-            bearing: supportsExtras == true ? lastBearing : nil
+            bearing: supportsExtras == true ? lastBearing : nil,
+            altitude: supportsAltitude == true ? (loc.verticalAccuracy > 0 && loc.altitude.isFinite ? loc.altitude : nil) : nil
         ))
 
         checkCheckpoints(at: loc)
@@ -769,7 +900,7 @@ final class RideService: NSObject, CLLocationManagerDelegate {
     }
 
     private func flushPoints() async {
-        guard let rideId, !pendingPoints.isEmpty else { return }
+        guard rideId != nil, !pendingPoints.isEmpty else { return }
         let batch = Array(pendingPoints.prefix(100))
         pendingPoints.removeFirst(batch.count)
         do {
@@ -807,40 +938,75 @@ final class RideService: NSObject, CLLocationManagerDelegate {
     /// 探测云端是否已执行 0019 迁移(ride_points.bearing 是否存在)。
     /// 未执行时所有新增字段静默跳过，旧逻辑不受影响。
     private func probeSchemaSupport() async {
-        guard supportsExtras == nil else { return }
-        do {
-            _ = try await client
-                .from("ride_points")
-                .select("bearing")
-                .limit(1)
-                .execute()
-            supportsExtras = true
-        } catch {
-            supportsExtras = false
+        if supportsExtras == nil {
+            do {
+                _ = try await client
+                    .from("ride_points")
+                    .select("bearing")
+                    .limit(1)
+                    .execute()
+                supportsExtras = true
+            } catch {
+                supportsExtras = false
+            }
+        }
+        if supportsAltitude == nil {
+            do {
+                _ = try await client
+                    .from("ride_points")
+                    .select("altitude")
+                    .limit(1)
+                    .execute()
+                supportsAltitude = true
+            } catch {
+                supportsAltitude = false
+            }
+        }
+        if supportsAnalytics == nil {
+            do {
+                _ = try await client
+                    .from("ride_records")
+                    .select("moving_s")
+                    .limit(1)
+                    .execute()
+                supportsAnalytics = true
+            } catch {
+                supportsAnalytics = false
+            }
         }
     }
 
     /// 骑行中每 10 秒上报一次位置，供同路骑士实时列表使用
     private func startPresenceReporting() {
+        // 自由骑行不挂路线，同路统计无从比较，直接不上报。
+        guard !isFreeRide else { return }
         presenceTask?.cancel()
         presenceTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
+                await self.refreshNearbySharePreference()
                 if self.phase == .riding, let lat = self.lastLat, let lng = self.lastLng {
-                    let row = RidePresenceInsert(
-                        userId: self.userId,
-                        routeId: self.route.id,
-                        lat: lat,
-                        lng: lng,
-                        vehicleName: nil,
-                        nickname: nil,
-                        bearing: self.supportsExtras == true ? self.lastBearing : nil,
-                        tripId: self.supportsExtras == true ? TripSession.shared.tripId : nil
-                    )
-                    try? await self.client
-                        .from("ride_presence")
-                        .upsert(row, onConflict: "user_id")
-                        .execute()
+                    if self.nearbyShareEnabled {
+                        let row = RidePresenceInsert(
+                            userId: self.userId,
+                            routeId: self.route.id,
+                            lat: lat,
+                            lng: lng,
+                            vehicleName: nil,
+                            nickname: nil,
+                            bearing: self.supportsExtras == true ? self.lastBearing : nil,
+                            tripId: self.supportsExtras == true ? TripSession.shared.tripId : nil
+                        )
+                        _ = try? await self.client
+                            .from("ride_presence")
+                            .upsert(row, onConflict: "user_id")
+                            .execute()
+                        self.presenceUploaded = true
+                    } else if self.presenceUploaded {
+                        // 骑行途中关掉开关也要立刻从聚合里消失，不能等骑行结束。
+                        await self.removePresence()
+                        self.presenceUploaded = false
+                    }
 
                     // 匿名统计：后方同向 / 对向驶来(只返回数量，不含任何骑手信息)
                     if self.supportsExtras == true {
@@ -871,8 +1037,30 @@ final class RideService: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    /// 读取隐私开关。查询失败时保守处理：第一次按「未参与」，之后沿用上一次成功值，
+    /// 避免网络抖动把用户的位置短暂重新上报。
+    private func refreshNearbySharePreference() async {
+        guard Date().timeIntervalSince(nearbyShareCheckedAt) >= 20 else { return }
+        do {
+            let row: NearbySharePreferenceRow = try await client
+                .from("profiles")
+                .select("nearby_share_enabled")
+                .eq("id", value: userId)
+                .single()
+                .execute()
+                .value
+            nearbyShareEnabled = row.nearbyShareEnabled ?? false
+            nearbyShareKnown = true
+        } catch {
+            if !nearbyShareKnown {
+                nearbyShareEnabled = false
+            }
+        }
+        nearbyShareCheckedAt = Date()
+    }
+
     private func removePresence() async {
-        try? await client
+        _ = try? await client
             .from("ride_presence")
             .delete()
             .eq("user_id", value: userId)
@@ -896,7 +1084,7 @@ enum InterruptedRideRecovery {
             .value) ?? []
         guard !stale.isEmpty else { return 0 }
         let endedAt = ISO8601DateFormatter().string(from: Date())
-        try? await client
+        _ = try? await client
             .from("ride_records")
             .update(["status": "abandoned", "ended_at": endedAt])
             .eq("user_id", value: userId)

@@ -69,7 +69,7 @@ struct DesignLoginView: View {
             Image("BrandMarkFull")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 54, height: 54)
+                .frame(width: 66, height: 63)
                 // 装饰图形：不隐藏会被念成资源名「BrandMarkFull」
                 .accessibilityHidden(true)
             Text("好路当骑 同行当悉")
@@ -95,18 +95,11 @@ struct DesignLoginView: View {
             }
             .buttonStyle(SolidPressStyle())
 
-            HStack(spacing: 12) {
-                Rectangle()
-                    .fill(Theme.separator)
-                    .frame(height: 1)
-                Text("或")
-                    .font(.system(size: 13))
-                    .foregroundColor(Theme.textSecondary)
-                    .fixedSize()
-                Rectangle()
-                    .fill(Theme.separator)
-                    .frame(height: 1)
-            }
+            Text("或")
+                .font(.system(size: 13))
+                .foregroundColor(Theme.textSecondary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 28)
             .frame(height: 28)
             // 纯装饰分隔，读屏里突然冒出一个「或」反而打断两个按钮的连续性
             .accessibilityHidden(true)

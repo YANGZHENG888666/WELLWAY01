@@ -70,7 +70,7 @@ struct RideShareCard: View {
                         }
                         VStack(alignment: .leading, spacing: 10) {
                             Text(metric.value)
-                                .font(.system(size: metricValueSize, weight: .semibold).monospacedDigit())
+                                .font(NumericType.display(metricValueSize))
                                 .foregroundStyle(.white)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.6)

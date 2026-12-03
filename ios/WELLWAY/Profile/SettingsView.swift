@@ -14,7 +14,7 @@ struct SettingsView: View {
     @State private var notificationOK = false
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
     @State private var locationStatus: CLAuthorizationStatus = CLLocationManager().authorizationStatus
-    @State private var showNotifyBlocked = ProcessInfo.processInfo.arguments.contains("-settingsnotifydialog")
+    @State private var showNotifyBlocked = LaunchArguments.all.contains("-settingsnotifydialog")
     /// 内容滚到固定页头下方时补一条发丝线：页头是实底白色，不画线时
     /// 第一行会像直接粘在标题下面，SE 等刚好能滚动一屏的机型最明显。
     @State private var isScrolled = false
@@ -28,7 +28,6 @@ struct SettingsView: View {
                     sectionTitle("后台运行与权限", top: 16)
                     groupBox {
                         permissionRow("定位权限", text: locationStatusText, color: locationStatusColor, detail: locationStatusDetail) { openSettings() }
-                        divider
                         permissionRow(
                             "通知权限",
                             text: notificationOK ? "已开启" : "未开启",
@@ -49,7 +48,6 @@ struct SettingsView: View {
                             )
                         }
                         .buttonStyle(RowPressStyle())
-                        divider
                         NavigationLink { AgreementView(kind: .privacyIntro) } label: {
                             // 右侧已有 chevron 表示可进入，再写一个「查看」是两套导航暗示
                             row("隐私说明", value: nil, showsChevron: true)
@@ -63,9 +61,7 @@ struct SettingsView: View {
 
                     groupBox {
                         switchRow("对向提醒", isOn: notifyBinding($notifySameway))
-                        divider
                         switchRow("打卡完成", isOn: notifyBinding($notifyCheckin))
-                        divider
                         switchRow("骑行完成", isOn: notifyBinding($notifyRide))
                     }
                     .padding(.top, 8)
@@ -124,7 +120,7 @@ struct SettingsView: View {
                     .animation(.easeOut(duration: 0.15), value: isScrolled)
             }
             .task {
-                guard ProcessInfo.processInfo.arguments.contains("-settingsbottom") else { return }
+                guard LaunchArguments.all.contains("-settingsbottom") else { return }
                 try? await Task.sleep(nanoseconds: 600_000_000)
                 proxy.scrollTo("settings-bottom", anchor: .bottom)
             }
@@ -153,20 +149,15 @@ struct SettingsView: View {
         Text(title)
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(Theme.textSecondary)
-            .padding(.leading, 20)
+            .padding(.leading, 36)
             .padding(.top, top)
             .padding(.bottom, 2)
     }
 
     private func groupBox<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
-    }
-
-    private var divider: some View {
-        Rectangle()
-            .fill(Theme.separator)
-            .frame(height: 1)
-            .padding(.leading, 20)
+            .wellwayBandCard()
+            .padding(.horizontal, 16)
     }
 
     private func permissionRow(_ title: String, text: String, color: Color, detail: String?, action: @escaping () -> Void) -> some View {
@@ -308,8 +299,8 @@ struct SettingsView: View {
     }
 
     private func refreshPermissions() {
-        if ProcessInfo.processInfo.arguments.contains("-settingsnotifyoff")
-            || ProcessInfo.processInfo.arguments.contains("-settingsnotifydialog") {
+        if LaunchArguments.all.contains("-settingsnotifyoff")
+            || LaunchArguments.all.contains("-settingsnotifydialog") {
             locationStatus = .authorizedWhenInUse
             notificationStatus = .denied
             notificationOK = false
@@ -441,7 +432,7 @@ private struct FeedbackInput: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(alignment: .bottomTrailing) {
                 Text("\(text.count)/500")
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .font(NumericType.display(11))
                     .foregroundStyle(Theme.textSecondary)
                     .padding(9)
             }
@@ -467,14 +458,14 @@ private enum AppBuildInfo {
 struct AboutFeedbackView: View {
     @Environment(AuthManager.self) private var auth
     @Environment(\.dismiss) private var dismiss
-    @State private var showFeedback = ProcessInfo.processInfo.arguments.contains("-feedback")
-        || ProcessInfo.processInfo.arguments.contains("-feedbackerror")
-    @State private var feedback = ProcessInfo.processInfo.arguments.contains("-feedbackerror")
+    @State private var showFeedback = LaunchArguments.all.contains("-feedback")
+        || LaunchArguments.all.contains("-feedbackerror")
+    @State private var feedback = LaunchArguments.all.contains("-feedbackerror")
         ? "路线详情页的排版很清楚，希望路线筛选可以再快一点。"
         : ""
     @State private var submitted = false
     @State private var submitting = false
-    @State private var feedbackError: String? = ProcessInfo.processInfo.arguments.contains("-feedbackerror")
+    @State private var feedbackError: String? = LaunchArguments.all.contains("-feedbackerror")
         ? "提交失败，请检查网络后重试"
         : nil
 
@@ -491,7 +482,7 @@ struct AboutFeedbackView: View {
                             Image("BrandMarkLight")
                                 .resizable()
                                 .scaledToFit()
-                                .frame(width: 52, height: 52)
+                                .frame(width: 58, height: 55)
                         }
                         .frame(width: 80, height: 80)
                         .motionAppear(delay: 0.08)
@@ -532,16 +523,12 @@ struct AboutFeedbackView: View {
                         }
                         .buttonStyle(RowPressStyle())
 
-                        Divider().padding(.leading, 20)
-
                         NavigationLink {
                             AgreementView(kind: .userAgreement)
                         } label: {
                             aboutLinkRow("用户服务协议")
                         }
                         .buttonStyle(RowPressStyle())
-
-                        Divider().padding(.leading, 20)
 
                         NavigationLink {
                             AgreementView(kind: .privacyPolicy)
@@ -550,7 +537,9 @@ struct AboutFeedbackView: View {
                         }
                         .buttonStyle(RowPressStyle())
                     }
-                    // 与设置页一致：整宽账本行 + 发丝线，不再套一层描边卡片
+                    // 与设置页一致：浅灰色块分组，不再用整宽发丝线切分
+                    .wellwayBandCard()
+                    .padding(.horizontal, 20)
                     .padding(.top, 12)
 
                     VStack(spacing: 0) {
@@ -701,7 +690,7 @@ struct AboutFeedbackView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(Theme.chevron)
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 14)
         .frame(maxWidth: .infinity)
         .frame(height: 56)
         .contentShape(Rectangle())

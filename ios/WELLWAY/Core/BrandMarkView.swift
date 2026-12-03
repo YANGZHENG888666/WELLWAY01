@@ -1,14 +1,14 @@
 import SwiftUI
 
-/// 品牌标识(登录/注册/登录成功页):方形徽标 + 好路当骑 同行当悉
+/// 品牌标识(登录/注册/登录成功页):横向徽标 + 好路当骑 同行当悉
 /// textCenterY:文字中心保持设计稿 Y,slogan 相对 logo 下移，logo 自动排在文字上方
 struct BrandMarkView: View {
     var textCenterY: CGFloat
-    var logoWidth: CGFloat = 48
+    var logoWidth: CGFloat = 66
     var centerX: CGFloat = 187.5
 
-    /// BrandMarkFull 资源为方形徽标
-    private var logoHeight: CGFloat { logoWidth }
+    /// BrandMarkFull 为 363:345 的近方形徽标
+    private var logoHeight: CGFloat { logoWidth * 345 / 363 }
     /// slogan 单行高(24pt 粗体)
     private let textHeight: CGFloat = 34
 

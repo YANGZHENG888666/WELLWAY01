@@ -15,6 +15,16 @@ struct WeatherSnapshot: Codable, Equatable {
         let windSpeed10m: Double
         let windDirection10m: Double
 
+        // 详情页可视化用的补充字段。和风 / Open-Meteo 有值才展示对应卡片，
+        // 缺失时直接隐藏，不用推测值把界面填满。
+        var cloudCover: Double? = nil       // %
+        var precipitation: Double? = nil    // mm
+        var visibility: Double? = nil       // 米（和风公里已归一化）
+        var surfacePressure: Double? = nil  // hPa
+        var dewPoint: Double? = nil         // °C
+        var uvIndex: Double? = nil
+        var isDay: Int? = nil
+
         enum CodingKeys: String, CodingKey {
             case temperature2m = "temperature_2m"
             case relativeHumidity2m = "relative_humidity_2m"
@@ -22,6 +32,13 @@ struct WeatherSnapshot: Codable, Equatable {
             case weatherCode = "weather_code"
             case windSpeed10m = "wind_speed_10m"
             case windDirection10m = "wind_direction_10m"
+            case cloudCover = "cloud_cover"
+            case precipitation
+            case visibility
+            case surfacePressure = "surface_pressure"
+            case dewPoint = "dew_point_2m"
+            case uvIndex = "uv_index"
+            case isDay = "is_day"
         }
     }
 
@@ -38,6 +55,9 @@ struct WeatherSnapshot: Codable, Equatable {
     /// 和风 now.text(如"多云"),Open-Meteo 下为 nil(由 weather_code 推)
     var placeText: String? = nil
     var hourly: [HourlyForecast]? = nil
+    /// 当前小时之前的一小段逐小时数据，供首页「前后 4 小时」曲线使用。
+    /// 和风 24h 接口只有未来，值为 nil；Open-Meteo 兜底时会带回过去 6 小时。
+    var pastHourly: [HourlyForecast]? = nil
     var warnings: [WeatherWarning]? = nil
 }
 
@@ -69,7 +89,7 @@ enum WeatherService {
             URLQueryItem(name: "longitude", value: String(format: "%.4f", lng)),
             URLQueryItem(
                 name: "current",
-                value: "temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m"
+                value: "temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,cloud_cover,precipitation,visibility,surface_pressure,dew_point_2m,uv_index,is_day"
             ),
             URLQueryItem(name: "daily", value: "sunrise,sunset"),
             URLQueryItem(
@@ -78,6 +98,9 @@ enum WeatherService {
             ),
             URLQueryItem(name: "timezone", value: "auto"),
             URLQueryItem(name: "forecast_days", value: "2"),
+            // 首页气温曲线要画当前小时之前 4 小时；只靠 forecast_days 在凌晨
+            // 会没有历史点，past_days 保证跨过零点也有完整 9 个点。
+            URLQueryItem(name: "past_days", value: "1"),
         ]
         // 超时 10s + 失败重试一次(移动网络下首次请求偶发超时)
         let request = URLRequest(url: comps.url!, timeoutInterval: 10)
@@ -116,13 +139,16 @@ enum WeatherService {
                     weatherCode: code
                 )
             }
-            snapshot.hourly = upcomingHours(mapped)
+            let split = splitAtNow(mapped)
+            snapshot.pastHourly = split.past
+            snapshot.hourly = split.upcoming
         }
         return snapshot
     }
 
-    /// Open-Meteo 的 hourly 从当天 0 点开始；过滤已过去的小时，与和风的 24h 语义保持一致。
-    private static func upcomingHours(_ items: [HourlyForecast]) -> [HourlyForecast] {
+    /// Open-Meteo 的 hourly 从当天 0 点开始；按当前整点切开：
+    /// `upcoming` 保持和风 24h 的「未来」语义，`past` 只留最近 6 小时给首页曲线。
+    private static func splitAtNow(_ items: [HourlyForecast]) -> (past: [HourlyForecast], upcoming: [HourlyForecast]) {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = .current
@@ -134,10 +160,20 @@ enum WeatherService {
             second: 0,
             of: now
         ) ?? now
-        return items.filter { item in
-            guard let date = formatter.date(from: item.time) else { return true }
-            return date >= cutoff
+        var past: [HourlyForecast] = []
+        var upcoming: [HourlyForecast] = []
+        for item in items {
+            guard let date = formatter.date(from: item.time) else {
+                upcoming.append(item)
+                continue
+            }
+            if date >= cutoff {
+                upcoming.append(item)
+            } else {
+                past.append(item)
+            }
         }
+        return (Array(past.suffix(6)), upcoming)
     }
 }
 
@@ -147,9 +183,13 @@ enum WeatherService {
 struct AirQualitySnapshot: Codable, Equatable {
     struct Current: Codable, Equatable {
         let usAqi: Int?
+        var pm25: Double? = nil
+        var pm10: Double? = nil
 
         enum CodingKeys: String, CodingKey {
             case usAqi = "us_aqi"
+            case pm25 = "pm2_5"
+            case pm10
         }
     }
 
@@ -162,7 +202,7 @@ enum AirQualityService {
         comps.queryItems = [
             URLQueryItem(name: "latitude", value: String(format: "%.4f", lat)),
             URLQueryItem(name: "longitude", value: String(format: "%.4f", lng)),
-            URLQueryItem(name: "current", value: "us_aqi"),
+            URLQueryItem(name: "current", value: "us_aqi,pm2_5,pm10"),
         ]
         let request = URLRequest(url: comps.url!, timeoutInterval: 10)
         do {
@@ -327,24 +367,34 @@ struct RideInfoPanel: View {
     /// 出发页首屏只露出摘要，避免拥堵卡被底部按钮栏切掉半张；
     /// 调试页 / 其他入口默认仍然展开。
     let collapsible: Bool
+    /// 出发页首屏空间紧张：摘要只留结论，标题与辅助信息用更短的写法，
+    /// 把纵向空间让给路线卡和底部主按钮。
+    let compact: Bool
     /// 展开时通知外层把面板滚到顶部，避免展开内容被底部按钮栏裁掉
     let onExpand: (() -> Void)?
     /// 把摘要里的适宜度回传给外层：出发页要据此在「不建议骑行」时先确认再出发
     let onSuitabilityChange: ((Int?) -> Void)?
+    /// 把摘要里的天气文案（如「24° 晴」）回传给外层：出发页的四项确认条直接用，
+    /// 不再为同一份数据重复发一次天气请求
+    let onWeatherSummaryChange: ((String?) -> Void)?
 
     @State private var isExpanded: Bool
 
     init(route: Route?,
          checkpoints: [Checkpoint],
          collapsible: Bool = false,
+         compact: Bool = false,
          initiallyExpanded: Bool = true,
          onExpand: (() -> Void)? = nil,
-         onSuitabilityChange: ((Int?) -> Void)? = nil) {
+         onSuitabilityChange: ((Int?) -> Void)? = nil,
+         onWeatherSummaryChange: ((String?) -> Void)? = nil) {
         self.route = route
         self.checkpoints = checkpoints
         self.collapsible = collapsible
+        self.compact = compact
         self.onExpand = onExpand
         self.onSuitabilityChange = onSuitabilityChange
+        self.onWeatherSummaryChange = onWeatherSummaryChange
         _isExpanded = State(initialValue: initiallyExpanded)
     }
 
@@ -366,6 +416,27 @@ struct RideInfoPanel: View {
     @State private var currentPlaceName: String?
     @State private var currentCoordinate: CLLocationCoordinate2D?
     @State private var currentAQI: Int?
+
+    /// 与天气详情页同一套数据卡：白底、20pt 圆角、极浅描边和投影。
+    /// 出发页底色是白色，如果只铺白卡会没有边界，所以这里保留一圈细描边。
+    private var insightCardBackground: some View {
+        RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [
+                        Color.white,
+                        Color(red: 0xF7 / 255, green: 0xFA / 255, blue: 0xFD / 255)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(Color.black.opacity(0.045), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.035), radius: 10, y: 3)
+    }
 
     /// 路线终点坐标(按 seq 取最后一个带坐标的打卡点)
     private var destCoordinate: (lat: Double, lng: Double)? {
@@ -393,7 +464,7 @@ struct RideInfoPanel: View {
         let city = route?.city?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         func withCity(_ name: String) -> String {
             guard !city.isEmpty, !name.contains(city) else { return name }
-            return "\(city) · \(name)"
+            return "\(city) \(name)"
         }
         if let end = route?.endName?.trimmingCharacters(in: .whitespacesAndNewlines), !end.isEmpty {
             return withCity(end)
@@ -416,9 +487,6 @@ struct RideInfoPanel: View {
                 collapsedSummary
             } else {
             HStack(spacing: 0) {
-                Text("骑行参考")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.textSecondary)
                 Spacer(minLength: 8)
                 HStack(spacing: 10) {
                     // 路况是出发前最先要看的一眼；放在标题行右侧，不必滚到拥堵卡
@@ -444,14 +512,18 @@ struct RideInfoPanel: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(IconPressStyle(pressedOpacity: 0.5))
-                    .accessibilityLabel("收起骑行参考")
+                    .accessibilityLabel("收起详情")
                 }
             }
             .padding(.horizontal, 2)
 
-            weatherCompareCard
+            // 展开态＝同一套天气可视化：实况 → 气温趋势 → 风/湿度/空气 → 路况。
+            // 折叠态只给结论，展开后必须真的「多看到东西」，否则展开没有意义。
+            weatherHeroCard
 
-            airQualityRow
+            weatherTrendCard
+
+            weatherMetricsCard
 
             // 顺序＝出发前的决策顺序：先看天，再看路上堵不堵，然后才是安全规则、
             // 同路热度和逐小时。拥堵原先排在逐小时之后，要翻过大半屏才看得到，
@@ -489,6 +561,9 @@ struct RideInfoPanel: View {
         .onChange(of: summaryScore, initial: true) { _, score in
             onSuitabilityChange?(score)
         }
+        .onChange(of: weatherSummaryText, initial: true) { _, text in
+            onWeatherSummaryChange?(text)
+        }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             let current = CLLocationManager().authorizationStatus
@@ -517,6 +592,17 @@ struct RideInfoPanel: View {
         summaryWeather.map { Suitability.score($0) }
     }
 
+    /// 出发页确认条用的一行天气：温度 + 天气现象；数据未到时不伪造，
+    /// 由外层显示占位符
+    private var weatherSummaryText: String? {
+        guard let weather = summaryWeather else { return nil }
+        let temperature = "\(Int(weather.current.temperature2m.rounded()))°"
+        guard let phenomenon = summaryWeatherStyle?.text, !phenomenon.isEmpty else {
+            return temperature
+        }
+        return "\(temperature) \(phenomenon)"
+    }
+
     private var isShortScreen: Bool {
         let height = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?
             .screen.bounds.height ?? 800
@@ -530,13 +616,12 @@ struct RideInfoPanel: View {
         } label: {
             VStack(alignment: .leading, spacing: isShortScreen ? 8 : 10) {
                 HStack(spacing: 4) {
-                    Text("骑行参考")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Theme.textSecondary)
                     Spacer(minLength: 8)
-                    Text("查看详情")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Theme.textSecondary)
+                    if !compact {
+                        Text("查看详情")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Theme.textSecondary)
+                    }
                     Image(systemName: "chevron.down")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(Theme.chevron)
@@ -559,8 +644,7 @@ struct RideInfoPanel: View {
                 }
             }
             .padding(isShortScreen ? 12 : 14)
-            .background(Theme.lightField)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(insightCardBackground)
             .contentShape(Rectangle())
             // 同路线卡：无障碍修饰放在 label 内，避免 Button 自己再生成一条。
             .accessibilityElement(children: .ignore)
@@ -584,22 +668,19 @@ struct RideInfoPanel: View {
                     .foregroundStyle(Theme.textSecondary)
             }
             Text(summaryWeather.map { "\(Int($0.current.temperature2m.rounded()))°" } ?? "--")
-                .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                .font(NumericType.display(15))
                 // 缺失值和适宜度保持同一档的灰，不要用墨黑粗体假装「有数据」。
                 .foregroundStyle(summaryWeather == nil ? Theme.listGray : Theme.ink)
             // 小屏一行放不下「多云 / 适宜度 / 路况 / 限行」四组词：
             // 天气图标已经表达了阴晴，省下「多云」两个字给「路况」——
             // 否则单独一个「缓行」夹在适宜度和限行之间，没人知道它说的是路。
-            Text("·")
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.chevron)
             // 空气质量单列在下一行，这里必须写「天气适宜度」，
             // 否则 95 分会被读成包含空气质量的综合结论。
             Text("天气适宜度")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.textSecondary)
             Text(summaryScore.map { "\($0)" } ?? "--")
-                .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                .font(NumericType.display(15))
                 .foregroundStyle(summaryScore.map(scoreColor) ?? Theme.listGray)
             // 一个 65 放在「适宜度」后面没有判定词等于让用户自己猜量纲：
             // 紧凑行放不下「谨慎骑行」四个字，用两字判定补齐。
@@ -608,9 +689,6 @@ struct RideInfoPanel: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Theme.textSecondary)
             }
-            Text("·")
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.chevron)
             Text("路况")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.textSecondary)
@@ -634,7 +712,9 @@ struct RideInfoPanel: View {
                 Circle()
                     .fill(AirQualityVisuals.color(aqi))
                     .frame(width: 5, height: 5)
-                Text("当前位置空气 \(aqi) \(AirQualityVisuals.level(aqi))")
+                Text(compact
+                     ? "当前空气 \(aqi) \(AirQualityVisuals.level(aqi))"
+                     : "当前位置空气 \(aqi) \(AirQualityVisuals.level(aqi))")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
@@ -646,7 +726,7 @@ struct RideInfoPanel: View {
             HStack(spacing: 4) {
                 Image(systemName: "nosign")
                     .font(.system(size: 11, weight: .semibold))
-                Text("限行提示")
+                Text(compact ? "限行" : "限行提示")
                     .font(.system(size: 12, weight: .medium))
             }
             .foregroundStyle(Theme.textSecondary)
@@ -661,7 +741,7 @@ struct RideInfoPanel: View {
 
     private var summaryWeatherColumn: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(summaryWeatherTitle)
+            Text(compact ? "天气" : summaryWeatherTitle)
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.textSecondary)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -671,7 +751,7 @@ struct RideInfoPanel: View {
                         .foregroundStyle(style.tint)
                 }
                 Text(summaryWeather.map { "\(Int($0.current.temperature2m.rounded()))°" } ?? "--")
-                    .font(.system(size: 20, weight: .bold).monospacedDigit())
+                    .font(NumericType.display(20))
                     .foregroundStyle(Theme.ink)
                 if let style = summaryWeatherStyle {
                     Text(style.text)
@@ -687,12 +767,12 @@ struct RideInfoPanel: View {
 
     private var summarySuitabilityColumn: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("天气适宜度")
+            Text(compact ? "适宜度" : "天气适宜度")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.textSecondary)
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(summaryScore.map { "\($0)" } ?? "--")
-                    .font(.system(size: 20, weight: .bold).monospacedDigit())
+                    .font(NumericType.display(20))
                     .foregroundStyle(summaryScore.map(scoreColor) ?? Theme.listGray)
                 if let score = summaryScore {
                     Text(Suitability.label(score))
@@ -739,7 +819,7 @@ struct RideInfoPanel: View {
         let scoreText = summaryScore.map {
             "天气适宜度 \($0) 分，\(Suitability.label($0))"
         } ?? "天气适宜度暂无数据"
-        var parts = ["骑行参考", weatherText, scoreText, "路况\(Congestion.summary(congestionLevel))"]
+        var parts = [weatherText, scoreText, "路况\(Congestion.summary(congestionLevel))"]
         if let aqi = currentAQI {
             parts.append("当前位置空气质量指数 \(aqi)，\(AirQualityVisuals.level(aqi))")
         }
@@ -778,75 +858,571 @@ struct RideInfoPanel: View {
         return String(format: "距当前位置 %.0f km", km)
     }
 
-    private var weatherCompareCard: some View {
-        Group {
-            if weathersMatch {
-                weatherHalf(
-                    title: destTitle,
-                    weather: destWeather,
-                    loading: destLoading,
-                    failed: destFailed || destCoordinate == nil,
-                    isCurrent: false,
-                    noCoordinate: destCoordinate == nil,
-                    note: proximityNote
-                )
-            } else {
-                HStack(spacing: 0) {
-                    weatherHalf(
-                        title: "当前",
-                        weather: currentWeather,
-                        loading: currentLoading,
-                        failed: currentFailed,
-                        isCurrent: true,
-                        noCoordinate: false
-                    )
+    // MARK: 展开态天气可视化 (与首页天气详情同一套视觉语言)
 
-                    Rectangle()
-                        .fill(Theme.separator)
-                        .frame(width: 1)
-                        .padding(.vertical, 12)
+    /// 展开后先看目的地实况；没有目的地天气时退回当前位置。
+    private var heroWeather: WeatherSnapshot? { destWeather ?? currentWeather }
 
-                    weatherHalf(
-                        title: destTitle,
-                        weather: destWeather,
-                        loading: destLoading,
-                        failed: destFailed || destCoordinate == nil,
-                        isCurrent: false,
-                        noCoordinate: destCoordinate == nil
-                    )
-                    .padding(.leading, 16)
-                }
-            }
-        }
-        .frame(height: 104)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
+    private var heroIsDestination: Bool { destWeather != nil }
+
+    private var heroWeatherTitle: String {
+        heroIsDestination ? destTitle : (currentPlaceName?.replacingOccurrences(of: "·", with: " ") ?? "当前位置")
+    }
+
+    private var heroFailureText: String {
+        let authorized = locationAuth == .authorizedWhenInUse || locationAuth == .authorizedAlways
+        if !authorized, currentWeather == nil { return "定位未开启" }
+        if destCoordinate == nil, destWeather == nil, currentWeather == nil { return "该路线无终点坐标" }
+        return "天气暂时获取不到"
+    }
+
+    private func retryHeroWeather() async {
+        if destCoordinate != nil {
+            await loadDestWeather()
+        } else {
+            await loadCurrentWeather()
         }
     }
 
-    @ViewBuilder
-    private var airQualityRow: some View {
-        if let aqi = currentAQI {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(AirQualityVisuals.color(aqi))
-                    .frame(width: 5, height: 5)
-                Text("当前位置空气")
-                    .font(.system(size: 12))
+    private func conditionText(_ weather: WeatherSnapshot) -> String {
+        weather.placeText ?? WeatherVisuals.style(
+            for: weather.current.weatherCode,
+            isNight: WeatherVisuals.isNightNow()
+        ).text
+    }
+
+    private var weatherHeroCard: some View {
+        Group {
+            if let weather = heroWeather {
+                let style = WeatherVisuals.style(
+                    for: weather.current.weatherCode,
+                    isNight: WeatherVisuals.isNightNow()
+                )
+                let temp = Int(weather.current.temperature2m.rounded())
+                let condition = conditionText(weather)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 4) {
+                        Image(systemName: heroIsDestination ? "mappin" : "location.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .accessibilityHidden(true)
+                        Text(heroWeatherTitle)
+                            .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        if heroIsDestination, let note = proximityNote {
+                            Text(note)
+                                .font(.system(size: 12))
+                                .lineLimit(1)
+                        }
+                    }
                     .foregroundStyle(Theme.textSecondary)
-                Text("\(aqi) \(AirQualityVisuals.level(aqi))")
-                    .font(.system(size: 12, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.ink)
+
+                    HStack(alignment: .top, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(temp)°")
+                                .font(NumericType.display(46))
+                                .foregroundStyle(Theme.textPrimary)
+                            Text(condition)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: style.icon)
+                            .font(.system(size: 38, weight: .regular))
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(style.tint)
+                            .padding(.top, 8)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.top, 6)
+
+                    HStack(spacing: 6) {
+                        heroPill(
+                            icon: "thermometer.medium",
+                            text: "体感 \(Int(weather.current.apparentTemperature.rounded()))°"
+                        )
+                        heroPill(
+                            icon: "figure.outdoor.cycle",
+                            text: Suitability.shortLabel(Suitability.score(weather))
+                        )
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.top, 10)
+
+                    // 双地出行时补一行「当前」对照：目的地是主角，但不丢起点的冷暖差。
+                    if heroIsDestination,
+                       let current = currentWeather,
+                       !weathersMatch {
+                        HStack(spacing: 4) {
+                            Image(systemName: "location.fill")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("当前")
+                            Text("\(Int(current.current.temperature2m.rounded()))°")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Theme.ink)
+                            Text(conditionText(current))
+                            Spacer(minLength: 0)
+                        }
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.textSecondary)
+                        .padding(.top, 10)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [style.tint.opacity(0.16), Color.white],
+                                startPoint: .topTrailing,
+                                endPoint: .bottomLeading
+                            )
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(Color.black.opacity(0.045), lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.03), radius: 10, y: 3)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(
+                    "\(heroWeatherTitle)，\(temp) 度，\(condition)，体感 \(Int(weather.current.apparentTemperature.rounded())) 度"
+                )
+            } else if currentLoading || destLoading {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Theme.listGray)
+                    Text("正在获取天气")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textSecondary)
+                    Spacer(minLength: 0)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(insightCardBackground)
+                .accessibilityLabel("正在获取天气")
+            } else {
+                HStack(spacing: 10) {
+                    Image(systemName: "cloud")
+                        .font(.system(size: 20, weight: .light))
+                        .foregroundStyle(Theme.textTertiary)
+                        .accessibilityHidden(true)
+                    Text(heroFailureText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textSecondary)
+                    Spacer(minLength: 0)
+                    Button {
+                        Task { await retryHeroWeather() }
+                    } label: {
+                        Text("重试")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                            .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(IconPressStyle(pressedOpacity: 0.5))
+                    .accessibilityLabel("重试获取天气")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(insightCardBackground)
+            }
+        }
+    }
+
+    private func heroPill(icon: String, text: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .semibold))
+            Text(text)
+                .font(.system(size: 11, weight: .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .foregroundStyle(Theme.textSecondary)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(Color.white.opacity(0.85), in: Capsule())
+    }
+
+    // MARK: 气温趋势
+
+    private var trendHours: [HourlyForecast] {
+        Array((heroWeather?.hourly ?? []).prefix(12))
+    }
+
+    private var weatherTrendTemps: [Double] {
+        guard let weather = heroWeather else { return [] }
+        return [weather.current.temperature2m] + trendHours.map(\.temp)
+    }
+
+    private var weatherTrendCard: some View {
+        let temps = weatherTrendTemps
+        return Group {
+            if temps.count > 2, let low = temps.min(), let high = temps.max() {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chart.xyaxis.line")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("气温趋势")
+                            .font(.system(size: 12, weight: .medium))
+                        Spacer(minLength: 0)
+                        Text("\(Int(low.rounded()))° – \(Int(high.rounded()))°")
+                            .font(NumericType.display(11))
+                    }
+                    .foregroundStyle(Theme.textSecondary)
+
+                    GeometryReader { geo in
+                        let points = trendPoints(temps, size: geo.size)
+                        ZStack(alignment: .topLeading) {
+                            trendAreaPath(points, baseline: geo.size.height - 16)
+                                .fill(Theme.textPrimary.opacity(0.05))
+
+                            trendLinePath(points)
+                                .stroke(
+                                    Theme.textPrimary,
+                                    style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+                                )
+
+                            if let first = points.first {
+                                Circle()
+                                    .fill(Color.white)
+                                    .overlay(Circle().stroke(Theme.textPrimary, lineWidth: 1.8))
+                                    .frame(width: 7, height: 7)
+                                    .position(first)
+                            }
+
+                            ForEach(trendLabelIndices(count: temps.count), id: \.self) { index in
+                                Text(trendAxisLabel(index))
+                                    .font(NumericType.display(10))
+                                    .foregroundStyle(Theme.textTertiary)
+                                    .position(
+                                        x: min(max(points[index].x, 20), geo.size.width - 20),
+                                        y: geo.size.height - 6
+                                    )
+                            }
+                        }
+                    }
+                    .frame(height: 78)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(insightCardBackground)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(
+                    "\(heroWeatherTitle)未来十二小时气温趋势，最低 \(Int(low.rounded())) 度，最高 \(Int(high.rounded())) 度"
+                )
+            } else {
+                EmptyView()
+            }
+        }
+    }
+
+    private func trendLabelIndices(count: Int) -> [Int] {
+        guard count > 2 else { return [] }
+        if count >= 13 { return [0, 4, 8, 12] }
+        let step = max(1, (count - 1) / 3)
+        return Array(Set([0, step, step * 2, count - 1])).sorted()
+    }
+
+    private func trendAxisLabel(_ index: Int) -> String {
+        if index == 0 { return "现在" }
+        guard index - 1 < trendHours.count else { return "" }
+        let iso = trendHours[index - 1].time
+        guard let tIndex = iso.firstIndex(of: "T") else { return "" }
+        let after = iso[iso.index(after: tIndex)...]
+        let hour = after.prefix(2)
+        return "\(Int(hour) ?? 0)时"
+    }
+
+    // MARK: 风 / 湿度 / 空气质量
+
+    private var weatherMetricsCard: some View {
+        Group {
+            if let weather = heroWeather {
+                HStack(spacing: 0) {
+                    windCell(weather)
+                    metricsDivider
+                    humidityCell(weather)
+                    metricsDivider
+                    airCell
+                }
+                .frame(height: 108)
+                .background(insightCardBackground)
+            } else {
+                EmptyView()
+            }
+        }
+    }
+
+    private var metricsDivider: some View {
+        Rectangle()
+            .fill(Color.black.opacity(0.05))
+            .frame(width: 1)
+            .padding(.vertical, 14)
+    }
+
+    private func metricsTitle(_ icon: String, _ text: String) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .semibold))
+            Text(text)
+                .font(.system(size: 11, weight: .medium))
+        }
+        .foregroundStyle(Theme.textSecondary)
+        .accessibilityHidden(true)
+    }
+
+    private func windCell(_ weather: WeatherSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            metricsTitle("wind", "风")
+            Spacer(minLength: 4)
+            windCompass(degrees: weather.current.windDirection10m)
+                .frame(width: 38, height: 38)
+                .frame(maxWidth: .infinity, alignment: .center)
+            Spacer(minLength: 3)
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text("\(Int(weather.current.windSpeed10m.rounded()))")
+                    .font(NumericType.display(17))
+                    .foregroundStyle(Theme.textPrimary)
+                Text("km/h")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
+            Text("\(WeatherVisuals.windDirection(weather.current.windDirection10m))风")
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.textTertiary)
+                .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "风，\(WeatherVisuals.windDirection(weather.current.windDirection10m))风 \(Int(weather.current.windSpeed10m.rounded())) 公里每小时"
+        )
+    }
+
+    private func windCompass(degrees: Double) -> some View {
+        ZStack {
+            Circle()
+                .fill(Color(red: 0xF1 / 255, green: 0xF6 / 255, blue: 0xFB / 255))
+            Circle()
+                .stroke(Color.black.opacity(0.05), lineWidth: 1)
+
+            ForEach(0..<8, id: \.self) { index in
+                Capsule()
+                    .fill(Color.black.opacity(index % 2 == 0 ? 0.18 : 0.07))
+                    .frame(width: index % 2 == 0 ? 1.4 : 1, height: index % 2 == 0 ? 4 : 2.6)
+                    .offset(y: -14)
+                    .rotationEffect(.degrees(Double(index) * 45))
+            }
+
+            ZStack {
+                Capsule()
+                    .fill(Theme.textPrimary)
+                    .frame(width: 2, height: 13)
+                    .offset(y: -6)
+                Circle()
+                    .fill(Theme.textPrimary)
+                    .frame(width: 3.5, height: 3.5)
+                    .offset(y: -13)
+            }
+            .rotationEffect(.degrees(degrees))
+
+            Circle()
+                .fill(Color.white)
+                .overlay(Circle().stroke(Theme.textPrimary, lineWidth: 1.4))
+                .frame(width: 5, height: 5)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func humidityCell(_ weather: WeatherSnapshot) -> some View {
+        let humidity = min(100, max(0, weather.current.relativeHumidity2m))
+        return VStack(alignment: .leading, spacing: 0) {
+            metricsTitle("humidity.fill", "湿度")
+            Spacer(minLength: 4)
+            HStack(alignment: .bottom, spacing: 7) {
+                ZStack(alignment: .bottom) {
+                    Capsule()
+                        .fill(Color.black.opacity(0.06))
+                        .frame(width: 9, height: 42)
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.35, green: 0.62, blue: 0.92),
+                                    Color(red: 0.55, green: 0.80, blue: 0.98)
+                                ],
+                                startPoint: .bottom,
+                                endPoint: .top
+                            )
+                        )
+                        .frame(width: 9, height: max(6, 42 * humidity / 100))
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(Int(humidity.rounded()))%")
+                        .font(NumericType.display(18))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text(humidityNote(humidity))
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.textTertiary)
+                }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 2)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("当前位置空气质量指数 \(aqi)，\(AirQualityVisuals.level(aqi))")
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("湿度 \(Int(humidity.rounded()))%，\(humidityNote(humidity))")
+    }
+
+    private func humidityNote(_ value: Double) -> String {
+        if value >= 75 { return "潮湿" }
+        if value >= 40 { return "舒适" }
+        return "干燥"
+    }
+
+    private var airCell: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            metricsTitle("aqi.medium", "空气")
+            Spacer(minLength: 4)
+            if let aqi = currentAQI {
+                Text("\(aqi)")
+                    .font(NumericType.display(18))
+                    .foregroundStyle(Theme.textPrimary)
+                Text(AirQualityVisuals.level(aqi))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(AirQualityVisuals.color(aqi))
+                Spacer(minLength: 4)
+                aqiGradientBar(aqi)
+            } else {
+                Text("--")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Theme.textTertiary)
+                Text("等待定位")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.textTertiary)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            currentAQI.map { "当前位置空气质量指数 \($0)，\(AirQualityVisuals.level($0))" } ?? "空气质量暂无数据"
+        )
+    }
+
+    private func aqiGradientBar(_ aqi: Int) -> some View {
+        GeometryReader { geo in
+            let ratio = min(1, max(0, Double(aqi) / 300))
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.49, green: 0.85, blue: 0.66),
+                                Color(red: 0.91, green: 0.78, blue: 0.42),
+                                Color(red: 0.89, green: 0.60, blue: 0.29),
+                                Color(red: 0.79, green: 0.16, blue: 0.12)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(height: 4)
+                    .opacity(0.85)
+
+                Circle()
+                    .fill(Color.white)
+                    .overlay(Circle().stroke(Theme.textPrimary, lineWidth: 1.2))
+                    .frame(width: 6, height: 6)
+                    .offset(x: max(0, min(geo.size.width - 6, geo.size.width * ratio - 3)))
+            }
+        }
+        .frame(height: 7)
+        .accessibilityHidden(true)
+    }
+
+    // MARK: 趋势曲线绘制
+
+    /// 把逐小时气温映射到曲线区坐标，底部给轴标签留出空间。
+    private func trendPoints(_ temps: [Double], size: CGSize) -> [CGPoint] {
+        guard let low = temps.min(), let high = temps.max(), temps.count > 1 else { return [] }
+        let span = max(high - low, 1)
+        let usableWidth = max(1, size.width - 8)
+        let top: CGFloat = 6
+        let bottom = max(top + 1, size.height - 24)
+        return temps.enumerated().map { index, temp in
+            let x = 4 + CGFloat(index) / CGFloat(temps.count - 1) * usableWidth
+            let y = top + (1 - CGFloat((temp - low) / span)) * (bottom - top)
+            return CGPoint(x: x, y: y)
+        }
+    }
+
+    /// 自然三次样条：曲线在相邻小时之间平滑过渡，不出现折角。
+    private func trendLinePath(_ points: [CGPoint]) -> Path {
+        var path = Path()
+        guard points.count > 1 else {
+            if let first = points.first { path.move(to: first) }
+            return path
+        }
+        let count = points.count
+        let step = points[1].x - points[0].x
+        guard step > 0 else {
+            path.move(to: points[0])
+            path.addLine(to: points[count - 1])
+            return path
+        }
+
+        var second = [CGFloat](repeating: 0, count: count)
+        if count > 2 {
+            var upper = [CGFloat](repeating: 1, count: count)
+            var rhs = [CGFloat](repeating: 0, count: count)
+            for index in 1..<(count - 1) {
+                let ddy = points[index + 1].y - 2 * points[index].y + points[index - 1].y
+                rhs[index] = 6 * ddy / (step * step)
+            }
+            for index in 1..<(count - 1) {
+                let factor = 1 / (4 - (index == 1 ? 0 : upper[index - 1]))
+                upper[index] = factor
+                rhs[index] = (rhs[index] - (index == 1 ? 0 : rhs[index - 1])) * factor
+            }
+            for index in stride(from: count - 2, through: 1, by: -1) {
+                second[index] = rhs[index] - upper[index] * second[index + 1]
+            }
+        }
+
+        path.move(to: points[0])
+        for index in 0..<(count - 1) {
+            let start = points[index]
+            let end = points[index + 1]
+            let slope = (end.y - start.y) / step
+            let startSlope = slope - step * (2 * second[index] + second[index + 1]) / 6
+            let endSlope = slope + step * (second[index] + 2 * second[index + 1]) / 6
+            let control1 = CGPoint(x: start.x + step / 3, y: start.y + step / 3 * startSlope)
+            let control2 = CGPoint(x: end.x - step / 3, y: end.y - step / 3 * endSlope)
+            path.addCurve(to: end, control1: control1, control2: control2)
+        }
+        return path
+    }
+
+    private func trendAreaPath(_ points: [CGPoint], baseline: CGFloat) -> Path {
+        var path = trendLinePath(points)
+        guard let first = points.first, let last = points.last else { return path }
+        path.addLine(to: CGPoint(x: last.x, y: baseline))
+        path.addLine(to: CGPoint(x: first.x, y: baseline))
+        path.closeSubpath()
+        return path
     }
 
     private var hasLocationPermission: Bool {
@@ -868,7 +1444,7 @@ struct RideInfoPanel: View {
                 Image(systemName: isCurrent ? "location.fill" : "mappin")
                     .font(.system(size: 11, weight: .semibold))
                     .accessibilityHidden(true)
-                Text(isCurrent ? (currentPlaceName ?? title) : title)
+                Text(isCurrent ? (currentPlaceName?.replacingOccurrences(of: "·", with: " ") ?? title) : title)
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -898,11 +1474,12 @@ struct RideInfoPanel: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     // 天气图标放最前，和「温度 + 天气」形成一眼可读的一组
                     Image(systemName: style.icon)
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(.system(size: 20, weight: .regular))
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(style.tint)
                         .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
                     Text("\(Int(weather.current.temperature2m.rounded()))°")
-                        .font(.system(size: 26, weight: .bold).monospacedDigit())
+                        .font(NumericType.display(28))
                         .foregroundStyle(Theme.ink)
                     Text(style.text)
                         .font(.system(size: 12, weight: .medium))
@@ -914,7 +1491,7 @@ struct RideInfoPanel: View {
                 .accessibilityLabel("\(Int(weather.current.temperature2m.rounded())) 度，\(style.text)")
 
                 // 白底说明性整句按规范用 12pt，不再降到 11pt
-                Text("\(WeatherVisuals.windDirection(weather.current.windDirection10m))风 \(Int(weather.current.windSpeed10m.rounded())) km/h · 湿度 \(Int(weather.current.relativeHumidity2m.rounded()))%")
+                Text("\(WeatherVisuals.windDirection(weather.current.windDirection10m))风 \(Int(weather.current.windSpeed10m.rounded())) km/h，湿度 \(Int(weather.current.relativeHumidity2m.rounded()))%")
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1001,14 +1578,13 @@ struct RideInfoPanel: View {
         HStack(spacing: 0) {
             suitabilityHalf
             Rectangle()
-                .fill(Color.white.opacity(0.9))
+                .fill(Color.black.opacity(0.06))
                 .frame(width: 1)
             congestionHalf
         }
         // 132 只够说明文字一行；改成两行后底部会贴边，加高 8pt 留出呼吸位。
-        .frame(height: 140)
-        .background(Theme.lightField)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .frame(height: 148)
+        .background(insightCardBackground)
     }
 
     private var suitabilityHalf: some View {
@@ -1017,9 +1593,13 @@ struct RideInfoPanel: View {
             return Suitability.score(weather)
         }()
         return VStack(alignment: .leading, spacing: 0) {
-            Text("天气适宜度")
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Theme.ink)
+            HStack(spacing: 4) {
+                Image(systemName: "figure.outdoor.cycle")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("天气适宜度")
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Theme.textSecondary)
             .padding(.bottom, 5)
             .accessibilityHidden(true)
 
@@ -1069,8 +1649,7 @@ struct RideInfoPanel: View {
             }
             // 环内只放分数：状态词比环更宽，放进去会压到描边上
             Text(score.map { "\($0)" } ?? "--")
-                .font(.system(size: 17, weight: .bold))
-                .monospacedDigit()
+                .font(NumericType.display(17))
                 .foregroundStyle(Theme.ink)
         }
         .frame(width: 60, height: 60)
@@ -1092,11 +1671,14 @@ struct RideInfoPanel: View {
     private var congestionHalf: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
+                Image(systemName: "car.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .accessibilityHidden(true)
                 Text("拥堵预估")
                 Spacer(minLength: 4)
             }
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Theme.ink)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Theme.textSecondary)
             .padding(.bottom, 5)
             .accessibilityHidden(true)
 
@@ -1136,7 +1718,7 @@ struct RideInfoPanel: View {
                         .minimumScaleFactor(0.85)
                     Spacer(minLength: 0)
                 }
-                Text("按时段估算 · 非实时")
+                Text("按时段估算，非实时")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
@@ -1155,7 +1737,7 @@ struct RideInfoPanel: View {
     // MARK: 数据加载
 
     private func loadCurrentWeather() async {
-        if ProcessInfo.processInfo.arguments.contains("-departdatafail") {
+        if LaunchArguments.all.contains("-departdatafail") {
             locationAuth = .authorizedWhenInUse
             currentWeather = nil
             currentLoading = false
@@ -1203,7 +1785,7 @@ struct RideInfoPanel: View {
     }
 
     private func loadDestWeather() async {
-        if ProcessInfo.processInfo.arguments.contains("-departdatafail") {
+        if LaunchArguments.all.contains("-departdatafail") {
             destWeather = nil
             destLoading = false
             destFailed = true
@@ -1244,7 +1826,7 @@ struct RideInfoPanel: View {
     private func loadRiderStats() async {
         riderStatsLoaded = false
         riderStatsFailed = false
-        if ProcessInfo.processInfo.arguments.contains("-departdatafail") {
+        if LaunchArguments.all.contains("-departdatafail") {
             riderCount = nil
             riderStatsLoaded = true
             riderStatsFailed = true

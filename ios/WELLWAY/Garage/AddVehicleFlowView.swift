@@ -37,7 +37,7 @@ struct AddVehicleFlowView: View {
                     VStack(alignment: .leading, spacing: 16) {
                         // 空态时不要再摆一行同名入口：页面正中已经有主按钮，
                         // 两个「选择品牌及车辆」会让用户不知道点哪个。
-                        // 选中之后这一行才出现，承担「继续添加车型 / 已选 N 辆」。
+                        // 选中之后这一行才出现，只承担「继续添加车型」。
                         if !selectedModels.isEmpty {
                             pickerRow
                         }
@@ -49,10 +49,14 @@ struct AddVehicleFlowView: View {
                                 .frame(maxWidth: .infinity)
                                 .frame(minHeight: max(0, proxy.size.height - 32), alignment: .center)
                         } else {
-                            ForEach(Array(selectedModels.enumerated()), id: \.element.id) { index, model in
-                                selectedCard(model, showsDivider: index < selectedModels.count - 1)
-                                    .motionAppear(delay: 0.06 + Double(index) * Motion.stagger)
+                            VStack(spacing: 0) {
+                                ForEach(Array(selectedModels.enumerated()), id: \.element.id) { index, model in
+                                    selectedCard(model)
+                                        .padding(.horizontal, 14)
+                                        .motionAppear(delay: 0.06 + Double(index) * Motion.stagger)
+                                }
                             }
+                            .wellwayBandCard()
                         }
 
                         if let errorText {
@@ -62,7 +66,7 @@ struct AddVehicleFlowView: View {
                                 .padding(.leading, 2)
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 16)
                     .padding(.top, 6)
                     // 本页是 fullScreenCover，没有悬浮 Tab 栏；沿用 108pt 会让空态整体上浮 50pt 以上
                     .padding(.bottom, 32)
@@ -86,7 +90,17 @@ struct AddVehicleFlowView: View {
                 }
             }
             .navigationDestination(isPresented: $showPicker) {
-                VehiclePickerView(garage: garage, selectedModelId: pickerModelId, existingModelIds: Set(modelIds))
+                VehiclePickerView(
+                    garage: garage,
+                    selectedModelId: pickerModelId,
+                    existingModelIds: Set(modelIds),
+                    onRemoveExisting: { id in
+                        withAnimation { modelIds.removeAll { $0 == id } }
+                        // 高亮和待添加列表是两份状态：只删列表会留下幽灵勾选，
+                        // 确认栏也还挂着。
+                        if pickerSelection == id { pickerSelection = nil }
+                    }
+                )
             }
         }
     }
@@ -109,25 +123,16 @@ struct AddVehicleFlowView: View {
                     }
                 }
                 Spacer(minLength: 8)
-                if !selectedModels.isEmpty {
-                    // 只写「2 辆」挂在「继续添加车型」右侧会被读成「还能加 2 辆」，
-                    // 加上「已选」才是这一行真正要说的数量
-                    Text("已选 \(selectedModels.count) 辆")
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .foregroundStyle(Theme.textSecondary)
-                }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Theme.chevron)
             }
-            .padding(.horizontal, 0)
+            .padding(.horizontal, 14)
             .frame(height: selectedModels.isEmpty ? 64 : 56)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPressStyle())
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
+        .wellwayBandCard()
     }
 
     /// 空态本身就是入口：整块可点，并给一颗黑色主按钮。
@@ -147,7 +152,7 @@ struct AddVehicleFlowView: View {
     // MARK: - 已选车辆卡片
 
     /// 已选车型:紧凑行卡(缩略图 + 品牌/车型 + 移除),避免大图占位造成的大面积空白
-    private func selectedCard(_ model: VehicleModel, showsDivider: Bool = true) -> some View {
+    private func selectedCard(_ model: VehicleModel) -> some View {
         let brandName = brandText(for: model)
         // 操作区改成两段：照片入口跟着车型走（在名字下面），移除收到右上角。
         // 原来两个操作并排在名字右侧，和车型信息抢一条水平线，读起来很挤。
@@ -198,12 +203,6 @@ struct AddVehicleFlowView: View {
             .accessibilityLabel("移除 \(displayName(model))")
         }
         .padding(.vertical, 12)
-        // 最后一张不再画分隔线：否则列表底部会多出一条悬空的横线
-        .overlay(alignment: .bottom) {
-            if showsDivider {
-                Rectangle().fill(Theme.separator).frame(height: 1)
-            }
-        }
     }
 
     /// 卡片里已有品牌名，车型名去掉重复的品牌前缀

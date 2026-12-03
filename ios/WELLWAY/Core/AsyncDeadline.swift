@@ -8,28 +8,35 @@ enum AsyncDeadline {
         _ operation: @escaping @Sendable () async -> T
     ) async -> T? {
         await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
-            let lock = NSLock()
-            var finished = false
+            let flag = OnceFlag()
 
             let work = Task {
                 let value = await operation()
-                lock.lock()
-                let isFirst = !finished
-                if isFirst { finished = true }
-                lock.unlock()
-                if isFirst { continuation.resume(returning: value) }
+                if flag.claim() { continuation.resume(returning: value) }
             }
 
             DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
-                lock.lock()
-                let isFirst = !finished
-                if isFirst { finished = true }
-                lock.unlock()
-                if isFirst {
+                if flag.claim() {
                     work.cancel()
                     continuation.resume(returning: nil)
                 }
             }
         }
+    }
+}
+
+/// 线程安全的「只放行一次」标记。
+/// NSLock 的 lock/unlock 在 async 上下文会被 Swift 6 判为错误，
+/// 把加锁收进同步方法里，调用点就只剩一次普通方法调用。
+final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+
+    func claim() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !claimed else { return false }
+        claimed = true
+        return true
     }
 }

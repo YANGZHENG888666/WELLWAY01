@@ -120,24 +120,15 @@ final class AuthManager {
         _ operation: @escaping @Sendable () async throws -> T
     ) async -> T? {
         await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
-            let lock = NSLock()
-            var finished = false
+            let flag = OnceFlag()
 
             let work = Task {
                 let value = try? await operation()
-                lock.lock()
-                let isFirst = !finished
-                if isFirst { finished = true }
-                lock.unlock()
-                if isFirst { continuation.resume(returning: value) }
+                if flag.claim() { continuation.resume(returning: value) }
             }
 
             DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
-                lock.lock()
-                let isFirst = !finished
-                if isFirst { finished = true }
-                lock.unlock()
-                if isFirst {
+                if flag.claim() {
                     work.cancel()
                     continuation.resume(returning: nil)
                 }
@@ -275,6 +266,42 @@ final class AuthManager {
         }
     }
 
+    /// 读取「附近骑行动态」隐私开关。迁移未执行或网络失败返回 nil，
+    /// 页面按「未开启」处理，不伪造用户已参与。
+    func loadNearbyShareEnabled() async -> Bool? {
+        guard let uid = user?.id else { return nil }
+        do {
+            let row: NearbyShareRow = try await client
+                .from("profiles")
+                .select("nearby_share_enabled")
+                .eq("id", value: uid)
+                .single()
+                .execute()
+                .value
+            return row.nearbyShareEnabled ?? false
+        } catch {
+            return nil
+        }
+    }
+
+    /// 主动开启/关闭「附近骑行动态」参与。失败时写入 errorMessage 供页面提示。
+    @discardableResult
+    func updateNearbyShareEnabled(_ enabled: Bool) async -> Bool {
+        guard let uid = user?.id else { return false }
+        errorMessage = nil
+        do {
+            try await client
+                .from("profiles")
+                .update(["nearby_share_enabled": enabled])
+                .eq("id", value: uid)
+                .execute()
+            return true
+        } catch {
+            errorMessage = friendlyError(error)
+            return false
+        }
+    }
+
     @discardableResult
     func updateNickname(_ nickname: String) async -> Bool {
         guard let uid = user?.id else { return false }
@@ -315,7 +342,7 @@ final class AuthManager {
                     .execute()
             } catch {
                 // 资料写入失败时新对象尚未被引用，立即清掉，避免每次失败都留下孤立文件
-                try? await client.storage.from("avatars").remove(paths: [path])
+                _ = try? await client.storage.from("avatars").remove(paths: [path])
                 throw error
             }
             if let current = profile {
@@ -329,7 +356,7 @@ final class AuthManager {
             await refreshProfile()
             if let previousPath, !previousPath.isEmpty, previousPath != path {
                 // 资料已指向新头像，旧头像不再被任何页面使用
-                try? await client.storage.from("avatars").remove(paths: [previousPath])
+                _ = try? await client.storage.from("avatars").remove(paths: [previousPath])
             }
             return true
         } catch {
@@ -399,7 +426,7 @@ final class AuthManager {
                     let items = try? await client.storage.from(bucket).list(path: uid)
                     let paths = (items ?? []).map { "\(uid)/\($0.name)" }
                     if !paths.isEmpty {
-                        try? await client.storage.from(bucket).remove(paths: paths)
+                        _ = try? await client.storage.from(bucket).remove(paths: paths)
                     }
                 }
             }
@@ -423,6 +450,14 @@ final class AuthManager {
     /// 登录成功页「进入」:收下过渡页，进入主界面
     func enterMain() {
         pendingLoginSuccess = false
+    }
+}
+
+private struct NearbyShareRow: Decodable {
+    let nearbyShareEnabled: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case nearbyShareEnabled = "nearby_share_enabled"
     }
 }
 

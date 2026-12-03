@@ -26,14 +26,9 @@ struct AgreementView: View {
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("适用版本 \(appVersion)")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.textSecondary)
-                        Rectangle()
-                            .fill(Theme.separator)
-                            .frame(height: 1)
-                    }
+                    Text("适用版本 \(appVersion)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textSecondary)
                     ForEach(Array(paragraphs.enumerated()), id: \.offset) { index, para in
                         paragraphView(para, isTitle: kind == .privacyIntro && index == 0)
                     }
@@ -46,7 +41,7 @@ struct AgreementView: View {
                 .padding(.bottom, 40)
             }
             .onAppear {
-                guard ProcessInfo.processInfo.arguments.contains("-agreement-bottom") else { return }
+                guard LaunchArguments.all.contains("-agreement-bottom") else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
                     withAnimation(.easeInOut(duration: 0.25)) {
                         proxy.scrollTo("agreementBottom", anchor: .bottom)

@@ -56,7 +56,7 @@ struct IncidentReportView: View {
         return formatter
     }()
 
-    private static var arguments: [String] { ProcessInfo.processInfo.arguments }
+    private static var arguments: [String] { LaunchArguments.all }
     private static var isDebugFailure: Bool { arguments.contains("-sosaccidentfailed") }
     private static var isDebugReceipt: Bool { arguments.contains("-sosaccidentreceipt") }
     private static var isDebugSubmitting: Bool { arguments.contains("-sosaccidentsubmitting") }
@@ -160,9 +160,6 @@ struct IncidentReportView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(Theme.separator).frame(height: 1)
-                }
 
                 sectionTitle("事故类型", top: 24)
                 kindList
@@ -207,7 +204,7 @@ struct IncidentReportView: View {
 
     private var kindList: some View {
         VStack(spacing: 0) {
-            ForEach(Array(IncidentKind.allCases.enumerated()), id: \.element.id) { index, item in
+            ForEach(IncidentKind.allCases) { item in
                 Button {
                     kind = item
                     errorText = nil
@@ -223,24 +220,14 @@ struct IncidentReportView: View {
                             .foregroundStyle(kind == item ? Theme.textPrimary : Theme.chevron)
                     }
                     .frame(maxWidth: .infinity, minHeight: 52)
+                    .padding(.horizontal, 14)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(RowPressStyle())
                 .accessibilityAddTraits(kind == item ? .isSelected : [])
-
-                if index < IncidentKind.allCases.count - 1 {
-                    Rectangle()
-                        .fill(Theme.separator)
-                        .frame(height: 1)
-                }
             }
         }
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
+        .wellwayBandCard()
     }
 
     private var noteEditor: some View {
@@ -269,7 +256,7 @@ struct IncidentReportView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(alignment: .bottomTrailing) {
             Text("\(note.count)/500")
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .font(NumericType.display(11))
                 .foregroundStyle(Theme.textSecondary)
                 .padding(9)
         }
@@ -284,25 +271,11 @@ struct IncidentReportView: View {
     private var infoList: some View {
         VStack(spacing: 0) {
             infoRow(label: "时间", value: Self.displayFormatter.string(from: occurredAt))
-            hairline
             infoRow(label: "路线", value: routeName.isEmpty ? "未记录路线" : routeName)
-            hairline
             infoRow(label: "位置", value: locationText)
-            hairline
             infoRow(label: "版本", value: appVersion)
         }
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.separator).frame(height: 1)
-        }
-    }
-
-    private var hairline: some View {
-        Rectangle()
-            .fill(Theme.separator)
-            .frame(height: 1)
+        .wellwayBandCard()
     }
 
     private func infoRow(label: String, value: String) -> some View {
@@ -318,6 +291,7 @@ struct IncidentReportView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(minHeight: 48)
+        .padding(.horizontal, 14)
     }
 
     // MARK: - 回执
@@ -338,28 +312,16 @@ struct IncidentReportView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(Theme.separator).frame(height: 1)
-                }
 
                 sectionTitle("回执", top: 24)
                 VStack(spacing: 0) {
                     infoRow(label: "编号", value: "#\(receipt.id)")
-                    hairline
                     infoRow(label: "时间", value: receiptTime(receipt))
-                    hairline
                     infoRow(label: "类型", value: kind?.title ?? "未记录")
-                    hairline
                     infoRow(label: "路线", value: routeName.isEmpty ? "未记录路线" : routeName)
-                    hairline
                     infoRow(label: "位置", value: locationText)
                 }
-                .overlay(alignment: .top) {
-                    Rectangle().fill(Theme.separator).frame(height: 1)
-                }
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(Theme.separator).frame(height: 1)
-                }
+                .wellwayBandCard()
 
                 if !trimmedNote.isEmpty {
                     sectionTitle("经过", top: 24)
@@ -384,15 +346,11 @@ struct IncidentReportView: View {
                             .foregroundStyle(Theme.chevron)
                     }
                     .frame(maxWidth: .infinity, minHeight: 56)
+                    .padding(.horizontal, 14)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(RowPressStyle())
-                .overlay(alignment: .top) {
-                    Rectangle().fill(Theme.separator).frame(height: 1)
-                }
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(Theme.separator).frame(height: 1)
-                }
+                .wellwayBandCard()
 
                 Color.clear.frame(height: 24)
             }

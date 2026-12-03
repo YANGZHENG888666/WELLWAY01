@@ -31,7 +31,7 @@ struct EmailBindView: View {
 
     private var isRebinding: Bool {
         auth.profile?.emailBound == true
-            || ProcessInfo.processInfo.arguments.contains("-emailbindrebind")
+            || LaunchArguments.all.contains("-emailbindrebind")
     }
 
     /// 已绑定/更换邮箱的真实邮箱来自会话；调试预览没有登录态，用示例值复检版式。
@@ -40,7 +40,7 @@ struct EmailBindView: View {
            !email.isEmpty {
             return email
         }
-        return ProcessInfo.processInfo.arguments.contains("-emailbindrebind")
+        return LaunchArguments.all.contains("-emailbindrebind")
             ? "rider@wellway.app"
             : nil
     }
@@ -153,7 +153,7 @@ struct EmailBindView: View {
                                 ProgressView().controlSize(.small)
                             } else if countdown > 0 {
                                 Text("\(countdown) 秒")
-                                    .monospacedDigit()
+                                    .font(NumericType.display(14))
                             } else {
                                 Text("获取验证码")
                             }
@@ -324,7 +324,7 @@ struct EmailBindView: View {
     }
 
     private func focusDebugFieldIfNeeded() {
-        let arguments = ProcessInfo.processInfo.arguments
+        let arguments = LaunchArguments.all
         guard arguments.contains("-focusotp") else { return }
         Task {
             try? await Task.sleep(for: .milliseconds(700))
@@ -333,8 +333,8 @@ struct EmailBindView: View {
     }
 
     private func showDebugSuccessIfNeeded() {
-        guard ProcessInfo.processInfo.arguments.contains("-emailbindsuccess") else { return }
-        successWasRebinding = ProcessInfo.processInfo.arguments.contains("-emailbindrebind")
+        guard LaunchArguments.all.contains("-emailbindsuccess") else { return }
+        successWasRebinding = LaunchArguments.all.contains("-emailbindrebind")
         showSuccess = true
     }
 
