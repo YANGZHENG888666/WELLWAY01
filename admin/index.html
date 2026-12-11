@@ -250,6 +250,91 @@
     .rank-foot span { font-size:11px; color:var(--td-text-3); }
     .rank-foot b { font-size:15px; font-weight:600; font-variant-numeric:tabular-nums; }
 
+    /* ---------- 数据监测 2.0 ---------- */
+    .kpi-grid { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:12px; margin-bottom:16px; }
+    @media (max-width:1400px) { .kpi-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+    @media (max-width:760px) { .kpi-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    @media (max-width:480px) { .kpi-grid { grid-template-columns:1fr; } }
+    .kpi { padding:15px 16px 13px; display:flex; flex-direction:column; min-width:0; transition:box-shadow .2s,transform .2s; }
+    .kpi:hover { box-shadow:0 4px 16px rgba(0,0,0,.07); transform:translateY(-1px); }
+    .kpi .k-top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .kpi .k-lbl { font-size:12.5px; color:var(--td-text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .kpi .k-ico { width:26px; height:26px; border-radius:var(--td-radius-m); background:var(--td-brand-1); color:var(--td-brand); display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+    .kpi .k-ico svg { width:15px; height:15px; stroke:currentColor; fill:none; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+    .kpi .k-num { font-size:26px; line-height:33px; font-weight:600; letter-spacing:-.02em; margin-top:6px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+    .kpi .k-num small { font-size:12.5px; font-weight:500; color:var(--td-text-2); margin-left:3px; letter-spacing:0; }
+    .kpi .k-extra { font-size:11.5px; color:var(--td-text-3); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .kpi.live .k-ico { background:var(--td-success-1); color:var(--td-success); }
+    .kpi.live .k-num { color:var(--td-success); }
+    .live-dot { display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--td-success); margin-right:5px; vertical-align:1px; animation:livePulse 2s infinite; }
+    @keyframes livePulse { 0% { box-shadow:0 0 0 0 rgba(43,164,113,.45); } 70% { box-shadow:0 0 0 6px rgba(43,164,113,0); } 100% { box-shadow:0 0 0 0 rgba(43,164,113,0); } }
+
+    .dash-2 { display:grid; grid-template-columns:minmax(0,1.9fr) minmax(0,1fr); gap:16px; margin-bottom:16px; align-items:stretch; }
+    .dash-3 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; margin-bottom:16px; align-items:stretch; }
+    @media (max-width:1180px) { .dash-2 { grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); } }
+    @media (max-width:1000px) {
+      .dash-2 { grid-template-columns:1fr; }
+      .dash-3 { grid-template-columns:1fr 1fr; }
+      .dash-3 > .panel:last-child { grid-column:span 2; }
+    }
+    @media (max-width:680px) {
+      .dash-3 { grid-template-columns:1fr; }
+      .dash-3 > .panel:last-child { grid-column:auto; }
+    }
+    .chart-box { width:100%; min-width:0; }
+    .chart-box svg { display:block; width:100%; height:auto; overflow:visible; }
+    .legend { display:flex; flex-wrap:wrap; gap:14px; font-size:12px; color:var(--td-text-2); }
+    .legend i { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:5px; vertical-align:1px; }
+    .legend i.ln { width:14px; height:2.5px; border-radius:2px; vertical-align:3px; }
+
+    /* 活跃热力 */
+    .hm-wrap { display:flex; flex-direction:column; gap:7px; }
+    .hm-grid { display:grid; grid-template-columns:34px repeat(24,minmax(0,1fr)); gap:3px; }
+    .hm-h { font-size:10px; color:var(--td-text-3); text-align:center; line-height:14px; font-variant-numeric:tabular-nums; }
+    .hm-d { font-size:10.5px; color:var(--td-text-3); display:flex; align-items:center; font-variant-numeric:tabular-nums; }
+    .hm-c { aspect-ratio:1/1; border-radius:2px; background:#F4F5F7; transition:transform .12s; }
+    .hm-c:hover { transform:scale(1.4); outline:1px solid rgba(0,82,217,.35); }
+    .hm-foot { display:flex; align-items:center; justify-content:flex-end; gap:6px; font-size:11px; color:var(--td-text-3); }
+    .hm-scale { display:flex; gap:3px; }
+    .hm-scale i { width:10px; height:10px; border-radius:2px; }
+    @media (max-width:680px) { .hm-grid { grid-template-columns:30px repeat(24,minmax(0,1fr)); gap:2px; } }
+
+    /* 环形分布 */
+    .donut-wrap { display:flex; align-items:center; gap:16px; }
+    .donut-wrap svg { width:124px; height:124px; flex-shrink:0; }
+    .donut-legend { flex:1; min-width:0; display:flex; flex-direction:column; gap:9px; }
+    .donut-legend .row { display:flex; align-items:center; gap:8px; font-size:12.5px; }
+    .donut-legend .row i { width:8px; height:8px; border-radius:2px; flex-shrink:0; }
+    .donut-legend .row .nm { flex:1; color:var(--td-text-2); white-space:nowrap; }
+    .donut-legend .row b { font-weight:600; font-variant-numeric:tabular-nums; }
+    .donut-legend .row .pc { color:var(--td-text-3); font-size:11.5px; width:36px; text-align:right; font-variant-numeric:tabular-nums; }
+
+    /* 难度堆叠 */
+    .stack-bar { display:flex; height:12px; border-radius:6px; overflow:hidden; background:#F2F3F5; margin:2px 0 16px; }
+    .stack-bar i { height:100%; transition:width .5s cubic-bezier(.2,.8,.2,1); }
+    .stack-list { display:flex; flex-direction:column; gap:10px; }
+    .stack-list .row { display:flex; align-items:center; gap:8px; font-size:12.5px; }
+    .stack-list .row i { width:8px; height:8px; border-radius:2px; flex-shrink:0; }
+    .stack-list .row .nm { flex:1; color:var(--td-text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .stack-list .row b { font-weight:600; font-variant-numeric:tabular-nums; }
+    .stack-list .row .pc { color:var(--td-text-3); font-size:11.5px; width:36px; text-align:right; font-variant-numeric:tabular-nums; }
+
+    /* 资产概览 */
+    .ov-list { display:flex; flex-direction:column; gap:1px; }
+    .ov-row { display:flex; align-items:center; gap:10px; padding:7px 8px; border-radius:var(--td-radius-m); transition:background-color .15s; }
+    .ov-row:hover { background:#F7F8FA; }
+    .ov-ico { width:28px; height:28px; border-radius:var(--td-radius-m); background:var(--td-fill); color:var(--td-text-2); display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+    .ov-ico svg { width:15px; height:15px; stroke:currentColor; fill:none; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+    .ov-row .nm { flex:1; min-width:0; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .ov-row .nm span { display:block; font-size:11px; color:var(--td-text-3); }
+    .ov-row .val { font-size:15px; font-weight:600; font-variant-numeric:tabular-nums; }
+    .rank-sub { font-size:11.5px; color:var(--td-text-3); margin-top:5px; font-variant-numeric:tabular-nums; }
+    .mini-stats { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; margin-top:8px; }
+    .mini-stats div { display:flex; flex-direction:column; gap:1px; }
+    .mini-stats span { font-size:11px; color:var(--td-text-3); }
+    .mini-stats b { font-size:14px; font-weight:600; font-variant-numeric:tabular-nums; }
+    .mini-empty { flex:1; display:flex; align-items:center; justify-content:center; min-height:120px; color:var(--td-text-3); font-size:13px; }
+
     /* 快捷入口 */
     .qk-card { background:linear-gradient(160deg,#F2F6FF 0%,#EDF3FF 100%); border-color:#E0E9FF; padding:14px 14px 12px; display:flex; flex-direction:column; }
     .qk-card:hover { transform:none; box-shadow:var(--td-shadow-1); }
@@ -264,9 +349,9 @@
     .rank-row:hover { background:#F7F8FA; }
     .rank-row:last-child { border-bottom:none; }
     .rank-idx { width:22px; height:22px; border-radius:var(--td-radius-m); background:var(--td-fill); color:var(--td-text-3); display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:600; flex-shrink:0; font-variant-numeric:tabular-nums; }
-    .rank-row:nth-of-type(1) .rank-idx { background:var(--td-brand); color:#fff; }
-    .rank-row:nth-of-type(2) .rank-idx { background:var(--td-brand-2); color:var(--td-brand); }
-    .rank-row:nth-of-type(3) .rank-idx { background:var(--td-brand-1); color:var(--td-brand); }
+    .rank-row.r1 .rank-idx { background:var(--td-brand); color:#fff; }
+    .rank-row.r2 .rank-idx { background:var(--td-brand-2); color:var(--td-brand); }
+    .rank-row.r3 .rank-idx { background:var(--td-brand-1); color:var(--td-brand); }
     .rank-row .nm { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .rank-row .cnt { color:var(--td-text-3); font-size:12px; font-variant-numeric:tabular-nums; }
     .notice { background:var(--td-warning-1); border:1px solid var(--td-warning-2); color:#8F4708; font-size:13px; padding:12px 16px; border-radius:var(--td-radius-l); margin-bottom:16px; line-height:1.7; }
@@ -1133,7 +1218,11 @@
 
     // ============ 仪表盘 ============
     async function loadDashboard() {
-      document.getElementById('tools').innerHTML = '<button class="btn-ghost btn-sm" onclick="refreshDashboard()">刷新</button>';
+      document.getElementById('tools').innerHTML = `
+        <button class="btn-ghost btn-sm" onclick="refreshDashboard()">刷新</button>
+        <button class="btn-ghost btn-sm" onclick="goQuick('feedback')">查看反馈</button>
+        <button class="btn-ghost btn-sm" onclick="goQuick('assets')">上传素材</button>
+        <button class="btn-primary btn-sm" onclick="goQuick('routes',1)">＋ 新增路线</button>`;
       const [{ data, error }, routeRes] = await Promise.all([
         supabase.rpc('admin_dashboard_stats'),
         supabase.from('routes').select('id,name'),
@@ -1142,71 +1231,320 @@
       (routeRes.data || []).forEach(r => { routeNames[String(r.id)] = r.name; });
       const view = document.getElementById('view');
       if (error || !data) {
-        view.innerHTML = `<div class="notice">⚠️ 数据监测暂不可用（${esc(error?.message || '无数据')}）。<br>请先在 Supabase SQL Editor 执行后台升级脚本：<code>backend/supabase/migrations/0013_admin_dashboard.sql</code></div>`;
+        view.innerHTML = `<div class="notice">⚠️ 数据监测暂不可用（${esc(error?.message || '无数据')}）。<br>请先在 Supabase SQL Editor 执行后台升级脚本：<code>backend/supabase/migrations/0029_admin_dashboard_rich.sql</code></div>`;
         return;
       }
+
       const d = data;
-      const todayRides = d.users_today ?? 0;
+      const N = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+      const fmt = v => Math.round(N(v)).toLocaleString('zh-CN');
+      const kmStr = m => {
+        const x = N(m) / 1000;
+        if (x >= 1000) return Math.round(x).toLocaleString('zh-CN');
+        if (x >= 100) return String(Math.round(x));
+        return String(+x.toFixed(1));
+      };
+      const pct = (v, t) => (!t ? 0 : Math.round((N(v) / t) * 100));
+
+      /* ---------- KPI ---------- */
       const cards = [
-        { n: d.users_total ?? 0, l: '注册用户', e: '今日 +' + todayRides, i: NICON.users },
-        { n: d.riders_today ?? 0, l: '今日骑行人数', e: '共 ' + (d.rides_today ?? 0) + ' 次骑行', i: NICON.activity },
-        { n: d.routes_total ?? 0, l: '路线总数', e: (d.routes_active ?? 0) + ' 条启用中', i: NICON.routes },
-        { n: d.models_total ?? 0, l: '车型库', e: (d.brands_total ?? 0) + ' 个品牌', i: NICON.models },
-        { n: d.checkpoints_total ?? 0, l: '打卡点', e: '沿途兴趣点', i: NICON.checkpoints },
-        { n: d.badges_total ?? 0, l: '徽章', e: '已上线徽章', i: NICON.badges },
-        { n: d.favorites_total ?? 0, l: '路线收藏', e: '用户累计收藏', i: NICON.star },
+        { cls: '', l: '累计骑行', num: fmt(d.rides_total), unit: '次', ico: NICON.activity,
+          ex: `今日 ${fmt(d.rides_today)} 次 · 近 7 日 ${fmt(d.rides_7d_total)} 次` },
+        { cls: '', l: '累计里程', num: kmStr(d.distance_total_m), unit: 'km', ico: NICON.routes,
+          ex: `近 30 日 ${kmStr(d.distance_30d_m)} km · 均次 ${kmStr(d.avg_distance_m)} km` },
+        { cls: '', l: '累计时长', num: (N(d.duration_total_s) / 3600).toFixed(1), unit: '小时', ico: NICON.logs,
+          ex: `均次 ${Math.round(N(d.avg_duration_s) / 60)} 分 · 均速 ${N(d.avg_speed_kmh)} km/h` },
+        { cls: 'live', l: '实时在骑', num: fmt(d.active_riders), unit: '人', ico: NICON.checkpoints,
+          ex: `<span class="live-dot"></span>10 分钟内有轨迹上报` },
+        { cls: '', l: '注册用户', num: fmt(d.users_total), unit: '人', ico: NICON.users,
+          ex: `今日 +${fmt(d.users_today)} · 近 30 日 +${fmt(d.users_30d)}` },
+        { cls: '', l: '路线收藏', num: fmt(d.favorites_total), unit: '次', ico: NICON.star,
+          ex: `打卡 ${fmt(d.checkins_total)} 次 · 徽章 ${fmt(d.badges_earned)} 枚` },
       ];
-      const arrow = '<svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>';
-      const statHtml = cards.map(c =>
-        `<div class="stat-card card"><div class="top"><div class="lbl">${c.l}</div><div class="ico-box">${c.i}</div></div><div class="num">${c.n}</div><div class="extra">${c.e}</div></div>`
-      ).join('') + `<div class="stat-card card qk-card">
-          <div class="qk-title">快捷入口</div>
-          <button class="qk-link" onclick="goQuick('routes',1)">新增路线${arrow}</button>
-          <button class="qk-link" onclick="goQuick('assets')">上传素材${arrow}</button>
-          <button class="qk-link" onclick="goQuick('feedback')">查看反馈${arrow}</button>
-        </div>`;
+      const kpiHtml = cards.map(c => `
+        <div class="kpi card ${c.cls}">
+          <div class="k-top"><span class="k-lbl">${c.l}</span><span class="k-ico">${c.ico}</span></div>
+          <div class="k-num">${c.num}<small>${c.unit}</small></div>
+          <div class="k-extra">${c.ex}</div>
+        </div>`).join('');
 
-      // 7 日趋势
-      const week = d.rides_7d || [];
-      const maxCnt = Math.max(1, ...week.map(x => x.cnt));
-      const weekTotal = week.reduce((a, x) => a + x.cnt, 0);
-      const bars = week.map(r => {
-        const h = Math.max(3, Math.round((r.cnt / maxCnt) * 150));
-        return `<div class="bar-col"><div class="bar-cnt">${r.cnt}</div><div class="bar" style="height:${h}px"></div><div class="bar-day">${r.day}</div></div>`;
+      /* ---------- 近 30 日趋势（次数柱 + 里程折线） ---------- */
+      const trend = Array.isArray(d.rides_30d) ? d.rides_30d : [];
+      const tCount = trend.reduce((a, x) => a + N(x.cnt), 0);
+      const tDist = trend.reduce((a, x) => a + N(x.distance_m), 0);
+      let trendSvg = '<div class="mini-empty">近 30 日暂无骑行数据</div>';
+      if (trend.length) {
+        const TW = 760, TH = 250, TL = 32, TR = 40, TT = 14, TB = 30;
+        const iw = TW - TL - TR, ih = TH - TT - TB, baseY = TT + ih;
+        const step = iw / trend.length;
+        const maxC = Math.max(1, ...trend.map(x => N(x.cnt)));
+        const maxK = Math.max(1, ...trend.map(x => N(x.distance_m) / 1000));
+        const bw = Math.max(4, Math.min(13, step * 0.46));
+        const px = i => TL + step * i + step / 2;
+        const py = v => baseY - (N(v) / 1000 / maxK) * ih;
+        const pts = trend.map((x, i) => [px(i), py(x.distance_m)]);
+        let line = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i], b = pts[i + 1], dx = (b[0] - a[0]) / 3;
+          line += ` C${(a[0] + dx).toFixed(1)},${a[1].toFixed(1)} ${(b[0] - dx).toFixed(1)},${b[1].toFixed(1)} ${b[0].toFixed(1)},${b[1].toFixed(1)}`;
+        }
+        const area = `${line} L${pts[pts.length - 1][0].toFixed(1)},${baseY} L${pts[0][0].toFixed(1)},${baseY} Z`;
+        let grid = '';
+        for (let g = 0; g <= 3; g++) {
+          const y = baseY - (g / 3) * ih;
+          const kv = maxK * g / 3;
+          grid += `<line x1="${TL}" y1="${y.toFixed(1)}" x2="${TW - TR}" y2="${y.toFixed(1)}" stroke="#F0F2F5"/>`;
+          grid += `<text x="${TL - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" font-size="10" fill="rgba(0,0,0,.42)">${Math.round(maxC * g / 3)}</text>`;
+          grid += `<text x="${TW - TR + 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="start" font-size="10" fill="rgba(0,0,0,.42)">${kv >= 10 ? Math.round(kv) : +kv.toFixed(1)}</text>`;
+        }
+        const bars = trend.map((x, i) => {
+          const h = (N(x.cnt) / maxC) * ih;
+          if (h <= 0) return '';
+          const bx = px(i) - bw / 2;
+          return `<g><title>${esc(x.day)} · ${N(x.cnt)} 次 · ${kmStr(x.distance_m)} km</title><rect x="${bx.toFixed(1)}" y="${(baseY - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, h).toFixed(1)}" rx="${Math.min(3, bw / 2).toFixed(1)}" fill="url(#gTrend)"/></g>`;
+        }).join('');
+        const dots = pts.map((p, i) => (i % 3 === 0 || i === pts.length - 1)
+          ? `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="1.8" fill="#fff" stroke="#2BA471" stroke-width="1.4"><title>${esc(trend[i].day)} · ${kmStr(trend[i].distance_m)} km</title></circle>`
+          : '').join('');
+        const xl = trend.map((x, i) => (i % 5 === 0 || i === trend.length - 1)
+          ? `<text x="${px(i).toFixed(1)}" y="${TH - 8}" text-anchor="middle" font-size="10" fill="rgba(0,0,0,.42)">${esc(x.day)}</text>`
+          : '').join('');
+        trendSvg = `<div class="chart-box"><svg viewBox="0 0 ${TW} ${TH}" role="img" aria-label="近 30 日骑行趋势">
+          <defs>
+            <linearGradient id="gTrend" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5B8DEF"/><stop offset="1" stop-color="#0052D9"/></linearGradient>
+            <linearGradient id="gArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(43,164,113,.22)"/><stop offset="1" stop-color="rgba(43,164,113,0)"/></linearGradient>
+          </defs>
+          ${grid}
+          <path d="${area}" fill="url(#gArea)"/>
+          ${bars}
+          <path d="${line}" fill="none" stroke="#2BA471" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          ${dots}${xl}
+        </svg></div>`;
+      }
+
+      /* ---------- 7 日 × 24 小时热力 ---------- */
+      const heat = Array.isArray(d.heatmap) ? d.heatmap : [];
+      const heatMap = {}, heatDays = [];
+      heat.forEach(x => {
+        if (!heatMap[x.day]) { heatMap[x.day] = { dow: N(x.dow), cells: {} }; heatDays.push(x.day); }
+        heatMap[x.day].cells[N(x.h)] = N(x.cnt);
+      });
+      const heatMax = heat.length ? Math.max(...heat.map(x => N(x.cnt))) : 0;
+      const WEEK = ['一', '二', '三', '四', '五', '六', '日'];
+      const hourTotals = Array(24).fill(0);
+      heat.forEach(x => { hourTotals[N(x.h)] += N(x.cnt); });
+      let peakH = 0;
+      hourTotals.forEach((v, i) => { if (v > hourTotals[peakH]) peakH = i; });
+      const heatRows = heatDays.map(day => {
+        const row = heatMap[day];
+        let cells = '';
+        for (let h = 0; h < 24; h++) {
+          const v = row.cells[h] || 0;
+          const alpha = v ? (0.14 + 0.8 * (v / Math.max(1, heatMax))) : 0;
+          const bg = v ? `rgba(0,82,217,${alpha.toFixed(2)})` : '#F4F5F7';
+          cells += `<div class="hm-c" style="background:${bg}" title="${esc(day)} ${h}:00 · ${v} 次"></div>`;
+        }
+        return `<div class="hm-d">周${WEEK[row.dow - 1] || ''}</div>${cells}`;
       }).join('');
+      const heatHead = Array.from({ length: 24 }, (_, h) =>
+        `<div class="hm-h">${h % 3 === 0 ? h : ''}</div>`).join('');
+      const heatScale = [0.08, 0.26, 0.46, 0.66, 0.9].map(a =>
+        `<i style="background:rgba(0,82,217,${a})"></i>`).join('');
 
-      // 今日路线榜
-      const rank = (d.routes_today || []);
-      const rankMax = Math.max(1, ...rank.map(r => r.rider_count));
-      const rankHtml = rank.length
-        ? rank.map((r, i) => {
-            const nm = routeNames[String(r.route_id)] || ('路线 #' + r.route_id);
-            const pct = Math.max(6, Math.round((r.rider_count / rankMax) * 100));
-            return `<div class="rank-row"><span class="rank-idx">${i + 1}</span><div class="rank-main"><div class="rank-line"><span class="nm">${esc(nm)}</span><span class="cnt">${r.rider_count} 人</span></div><div class="rank-bar"><i style="width:${pct}%"></i></div></div></div>`;
-          }).join('')
-        : '<div class="rank-empty"><div class="empty" style="padding:0">今天还没有人骑行</div></div>';
+      /* ---------- 骑行距离分布 ---------- */
+      const buckets = Array.isArray(d.distance_buckets) ? d.distance_buckets : [];
+      const bTotal = buckets.reduce((a, x) => a + N(x.cnt), 0);
+      const bColors = ['#0052D9', '#4E86F5', '#8FB0F8', '#C9D8FB'];
+      let donutHtml = '<div class="mini-empty">暂无骑行数据</div>';
+      if (bTotal > 0) {
+        let acc = 0;
+        const rings = buckets.map((x, i) => {
+          const p = (N(x.cnt) / bTotal) * 100;
+          if (p <= 0) return '';
+          const seg = `<circle cx="21" cy="21" r="15.9155" fill="none" stroke="${bColors[i % bColors.length]}" stroke-width="5" stroke-dasharray="${Math.max(0.4, p - 0.9).toFixed(2)} ${(100 - Math.max(0.4, p - 0.9)).toFixed(2)}" stroke-dashoffset="${(25 - acc).toFixed(2)}"/>`;
+          acc += p;
+          return seg;
+        }).join('');
+        const legend = buckets.map((x, i) => `
+          <div class="row"><i style="background:${bColors[i % bColors.length]}"></i><span class="nm">${esc(x.key)}</span><b>${fmt(x.cnt)}</b><span class="pc">${pct(x.cnt, bTotal)}%</span></div>`).join('');
+        donutHtml = `<div class="donut-wrap">
+          <svg viewBox="0 0 42 42" role="img" aria-label="骑行距离分布">
+            <circle cx="21" cy="21" r="15.9155" fill="none" stroke="#F2F3F5" stroke-width="5"/>
+            ${rings}
+            <text x="21" y="20.6" text-anchor="middle" font-size="6" font-weight="700" fill="rgba(0,0,0,.9)">${fmt(bTotal)}</text>
+            <text x="21" y="26.2" text-anchor="middle" font-size="3.3" fill="rgba(0,0,0,.4)">次骑行</text>
+          </svg>
+          <div class="donut-legend">${legend}</div>
+        </div>`;
+      }
+
+      /* ---------- 近 30 日新增用户 ---------- */
+      const nu = Array.isArray(d.new_users_30d) ? d.new_users_30d : [];
+      const nuTotal = nu.reduce((a, x) => a + N(x.cnt), 0);
+      const nuMax = nu.length ? Math.max(...nu.map(x => N(x.cnt))) : 0;
+      let nuSvg = '<div class="mini-empty">暂无数据</div>';
+      if (nu.length) {
+        const W2 = 340, H2 = 116, L2 = 8, R2 = 8, T2 = 12, B2 = 22;
+        const iw2 = W2 - L2 - R2, ih2 = H2 - T2 - B2, base2 = T2 + ih2;
+        const step2 = iw2 / nu.length;
+        const max2 = Math.max(1, ...nu.map(x => N(x.cnt)));
+        const p2 = nu.map((x, i) => [L2 + step2 * i + step2 / 2, base2 - (N(x.cnt) / max2) * ih2]);
+        let l2 = `M${p2[0][0].toFixed(1)},${p2[0][1].toFixed(1)}`;
+        for (let i = 0; i < p2.length - 1; i++) {
+          const a = p2[i], b = p2[i + 1], dx = (b[0] - a[0]) / 3;
+          l2 += ` C${(a[0] + dx).toFixed(1)},${a[1].toFixed(1)} ${(b[0] - dx).toFixed(1)},${b[1].toFixed(1)} ${b[0].toFixed(1)},${b[1].toFixed(1)}`;
+        }
+        const a2 = `${l2} L${p2[p2.length - 1][0].toFixed(1)},${base2} L${p2[0][0].toFixed(1)},${base2} Z`;
+        const last = p2[p2.length - 1];
+        nuSvg = `<div class="chart-box"><svg viewBox="0 0 ${W2} ${H2}" role="img" aria-label="近 30 日新增用户">
+          <defs><linearGradient id="gUser" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(0,82,217,.26)"/><stop offset="1" stop-color="rgba(0,82,217,0)"/></linearGradient></defs>
+          <line x1="${L2}" y1="${base2}" x2="${W2 - R2}" y2="${base2}" stroke="#F0F2F5"/>
+          <path d="${a2}" fill="url(#gUser)"/>
+          <path d="${l2}" fill="none" stroke="#0052D9" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2.2" fill="#fff" stroke="#0052D9" stroke-width="1.5"/>
+          <text x="${L2}" y="${H2 - 6}" font-size="9.5" fill="rgba(0,0,0,.4)">${esc(nu[0].day)}</text>
+          <text x="${W2 - R2}" y="${H2 - 6}" text-anchor="end" font-size="9.5" fill="rgba(0,0,0,.4)">${esc(nu[nu.length - 1].day)}</text>
+        </svg></div>`;
+      }
+
+      /* ---------- 路线难度构成 ---------- */
+      const diff = Array.isArray(d.difficulty) ? d.difficulty : [];
+      const diffTotal = diff.reduce((a, x) => a + N(x.cnt), 0);
+      const diffColors = ['#0052D9', '#4E86F5', '#8FB0F8', '#C9D8FB', '#E4ECFD'];
+      const dColor = (x, i) => (x.key === '未标注' ? '#C8CBD1' : diffColors[i % diffColors.length]);
+      let diffHtml = '<div class="mini-empty">暂无路线数据</div>';
+      if (diffTotal > 0) {
+        const bar = diff.map((x, i) =>
+          `<i style="width:${(N(x.cnt) / diffTotal * 100).toFixed(2)}%;background:${dColor(x, i)}" title="${esc(x.key)} · ${N(x.cnt)} 条"></i>`).join('');
+        const list = diff.map((x, i) => `
+          <div class="row"><i style="background:${dColor(x, i)}"></i><span class="nm">${esc(x.key || '未标注')}</span><b>${fmt(x.cnt)}</b><span class="pc">${pct(x.cnt, diffTotal)}%</span></div>`).join('');
+        diffHtml = `<div class="stack-bar">${bar}</div><div class="stack-list">${list}</div>`;
+      }
+
+      /* ---------- 近 7 日路线热度 ---------- */
+      const top7 = Array.isArray(d.routes_top_7d) ? d.routes_top_7d : [];
+      const top7Max = Math.max(1, ...top7.map(r => N(r.ride_count)));
+      const top7Html = top7.length ? top7.map((r, i) => {
+        const nm = routeNames[String(r.route_id)] || ('路线 #' + r.route_id);
+        return `<div class="rank-row r${i + 1}">
+          <span class="rank-idx">${i + 1}</span>
+          <div class="rank-main">
+            <div class="rank-line"><span class="nm">${esc(nm)}</span><span class="cnt">${N(r.ride_count)} 次</span></div>
+            <div class="rank-bar"><i style="width:${Math.max(6, pct(r.ride_count, top7Max))}%"></i></div>
+            <div class="rank-sub">${N(r.rider_count)} 人参与 · ${kmStr(r.distance_m)} km</div>
+          </div>
+        </div>`;
+      }).join('') : '<div class="rank-empty"><div class="empty" style="padding:0">近 7 日暂无骑行</div></div>';
+
+      /* ---------- 今日路线榜 ---------- */
+      const rank = Array.isArray(d.routes_today) ? d.routes_today : [];
+      const rankMax = Math.max(1, ...rank.map(r => N(r.rider_count)));
+      const rankHtml = rank.length ? rank.map((r, i) => {
+        const nm = routeNames[String(r.route_id)] || ('路线 #' + r.route_id);
+        return `<div class="rank-row r${i + 1}">
+          <span class="rank-idx">${i + 1}</span>
+          <div class="rank-main">
+            <div class="rank-line"><span class="nm">${esc(nm)}</span><span class="cnt">${N(r.rider_count)} 人</span></div>
+            <div class="rank-bar"><i style="width:${Math.max(6, pct(r.rider_count, rankMax))}%"></i></div>
+          </div>
+        </div>`;
+      }).join('') : '<div class="rank-empty"><div class="empty" style="padding:0">今天还没有人骑行</div></div>';
+
+      /* ---------- 内容资产 ---------- */
+      const ovRows = [
+        { n: '徽章发放', v: d.badges_earned, s: `共 ${fmt(d.badges_total)} 枚徽章`, i: NICON.badges },
+        { n: '打卡记录', v: d.checkins_total, s: `${fmt(d.checkpoints_total)} 个打卡点`, i: NICON.checkpoints },
+        { n: '行程规划', v: d.trip_plans_total, s: '用户创建的出发计划', i: NICON.logs },
+        { n: '路线收藏', v: d.favorites_total, s: `${fmt(d.routes_active)} 条启用路线`, i: NICON.star },
+        { n: '用户反馈', v: d.feedback_total, s: `近 7 日 +${fmt(d.feedback_7d)}`, i: NICON.feedback },
+        { n: '安全上报', v: d.incidents_total, s: '累计道路事件', i: NICON.incidents },
+      ].map(a => `
+        <div class="ov-row">
+          <span class="ov-ico">${a.i}</span>
+          <div class="nm">${a.n}<span>${a.s}</span></div>
+          <span class="val">${fmt(a.v)}</span>
+        </div>`).join('');
 
       view.innerHTML = `
-        <div class="stat-grid">${statHtml}</div>
-        <div class="dash-grid">
+        <div class="kpi-grid">${kpiHtml}</div>
+
+        <div class="dash-2">
           <div class="panel card">
             <div class="panel-head">
-              <div><h3>近 7 日骑行趋势</h3><div class="sub">每日骑行次数</div></div>
-              <span class="panel-badge">合计 ${weekTotal} 次</span>
+              <div><h3>近 30 日骑行趋势</h3><div class="sub">柱状为骑行次数，折线为骑行里程</div></div>
+              <div style="display:flex;flex-direction:column;align-items:flex-end;gap:7px;flex-shrink:0">
+                <span class="panel-badge">${fmt(tCount)} 次 · ${kmStr(tDist)} km</span>
+                <span class="legend"><span><i style="background:#0052D9"></i>次数</span><span><i class="ln" style="background:#2BA471"></i>里程 km</span></span>
+              </div>
             </div>
-            <div class="bars">${bars || '<div class="empty" style="width:100%">暂无数据</div>'}</div>
+            ${trendSvg}
+          </div>
+          <div class="panel card">
+            <div class="panel-head">
+              <div><h3>活跃时段热力</h3><div class="sub">近 7 日 × 24 小时骑行次数</div></div>
+              <span class="panel-badge">${heatMax > 0 ? '峰值 ' + peakH + ':00' : '暂无骑行'}</span>
+            </div>
+            <div class="hm-wrap">
+              <div class="hm-grid"><div class="hm-h"></div>${heatHead}${heatRows}</div>
+              <div class="hm-foot"><span>少</span><span class="hm-scale">${heatScale}</span><span>多</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="dash-3">
+          <div class="panel card">
+            <div class="panel-head">
+              <div><h3>骑行距离分布</h3><div class="sub">全部骑行按单次里程分段</div></div>
+              <span class="panel-badge">${fmt(bTotal)} 次</span>
+            </div>
+            ${donutHtml}
+          </div>
+          <div class="panel card">
+            <div class="panel-head">
+              <div><h3>新增用户</h3><div class="sub">近 30 日每日注册</div></div>
+              <span class="panel-badge">+${fmt(nuTotal)}</span>
+            </div>
+            ${nuSvg}
+            <div class="mini-stats">
+              <div><span>日均新增</span><b>${(nuTotal / 30).toFixed(1)} 人</b></div>
+              <div><span>单日峰值</span><b>${fmt(nuMax)} 人</b></div>
+            </div>
+          </div>
+          <div class="panel card">
+            <div class="panel-head">
+              <div><h3>路线难度构成</h3><div class="sub">按已上线路线统计</div></div>
+              <span class="panel-badge">${fmt(d.routes_total)} 条</span>
+            </div>
+            ${diffHtml}
+          </div>
+        </div>
+
+        <div class="dash-3">
+          <div class="panel card">
+            <div class="panel-head">
+              <div><h3>近 7 日路线热度</h3><div class="sub">按骑行次数排序</div></div>
+              <span class="panel-badge">Top ${top7.length}</span>
+            </div>
+            ${top7Html}
           </div>
           <div class="panel card">
             <div class="panel-head">
               <div><h3>今日各路线骑行人数</h3><div class="sub">按人数排序</div></div>
-              <span class="panel-badge">${rank.length} 条路线</span>
+              <span class="panel-badge">${rank.length} 条</span>
             </div>
             ${rankHtml}
             <div class="rank-foot">
-              <div><span>今日骑行</span><b>${d.rides_today ?? 0} 次</b></div>
-              <div><span>今日骑手</span><b>${d.riders_today ?? 0} 人</b></div>
+              <div><span>今日骑行</span><b>${fmt(d.rides_today)} 次</b></div>
+              <div><span>今日骑手</span><b>${fmt(d.riders_today)} 人</b></div>
               <div><span>覆盖路线</span><b>${rank.length} 条</b></div>
             </div>
+          </div>
+          <div class="panel card">
+            <div class="panel-head">
+              <div><h3>内容与反馈</h3><div class="sub">平台沉淀数据</div></div>
+              <span class="panel-badge">累计</span>
+            </div>
+            <div class="ov-list">${ovRows}</div>
           </div>
         </div>`;
     }
