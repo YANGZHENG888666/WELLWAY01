@@ -198,9 +198,24 @@
     .toolbar .tools { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
     .toolbar input[type=search] { width:232px; }
 
+    /* ---------- 内容管理(二级维度) ---------- */
+    #subbar { margin-top:-4px; }
+    #subbar:empty { display:none; }
+    .subbar { display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:16px; }
+    .subnav { display:inline-flex; gap:2px; padding:3px; background:var(--td-fill); border-radius:var(--td-radius-l); }
+    .subnav button { height:32px; padding:0 18px; border:none; border-radius:var(--td-radius-m); background:transparent; color:var(--td-text-2); font-size:13.5px; font-weight:500; cursor:pointer; transition:color .2s,background-color .2s,box-shadow .2s; }
+    .subnav button:hover { color:var(--td-text-1); }
+    .subnav button.active { background:#fff; color:var(--td-brand); font-weight:600; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+    .mgmt-hint { flex:1; min-width:220px; font-size:12.5px; line-height:1.6; color:var(--td-text-3); }
+    .filter-sel { width:auto !important; min-width:152px; }
+
     table { width:100%; border-collapse:separate; border-spacing:0; font-size:13.5px; }
     th, td { padding:12px 16px; text-align:left; vertical-align:middle; border-bottom:1px solid var(--td-split); }
     td { word-break:break-word; overflow-wrap:anywhere; }
+    table.mgmt { width:100%; }
+    table.mgmt td { white-space:nowrap; }
+    table.mgmt td:first-child { min-width:132px; font-weight:500; color:var(--td-text-1); }
+    table.mgmt td:last-child { min-width:168px; }
     .cell-clamp { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
     th { background:#FAFAFA; color:var(--td-text-2); font-weight:500; white-space:nowrap; font-size:12.5px; height:44px; }
     tbody tr { transition:background-color .15s; }
@@ -617,6 +632,7 @@
           </div>
           <div class="tools" id="tools"></div>
         </div>
+        <div id="subbar"></div>
         <div id="view"></div>
       </main>
     </div>
@@ -754,6 +770,31 @@
       ]},
     };
 
+    // 列表列：只展示管理时真正要看的字段，图片等长字段留在编辑弹窗里
+    const LIST_COLS = {
+      models: ['brand_id','name','series','model_type','displacement_cc','price_min','price_max','is_active'],
+      routes: ['name','city','start_name','end_name','distance_m','elevation_m','difficulty','duration_min','is_active'],
+      checkpoints: ['route_id','name','seq','lat','lng','radius_m'],
+    };
+
+    // 内容管理一级入口：每个入口内部再按维度组织，避免平铺表格造成混乱
+    const MGMT = {
+      catalog: { label: '车型管理', icon: NICON.models, defaultTab: 'models', tabs: [
+        { key: 'models', label: '车型', table: 'models' },
+        { key: 'brands', label: '品牌', table: 'brands' },
+      ]},
+      routes: { label: '路线管理', icon: NICON.routes, table: 'routes' },
+      checkpoints: { label: '打卡点管理', icon: NICON.checkpoints, table: 'checkpoints' },
+      badges: { label: '徽章管理', icon: NICON.badges, table: 'badges' },
+    };
+    const TABLE_MGMT = {
+      models: { area: 'catalog', tab: 'models' },
+      brands: { area: 'catalog', tab: 'brands' },
+      routes: { area: 'routes' },
+      checkpoints: { area: 'checkpoints' },
+      badges: { area: 'badges' },
+    };
+
     const MODULES = [
       { key: 'dashboard', label: '数据监测', icon: NICON.dashboard, group: '概览' },
       { key: 'logs', label: '操作日志', icon: NICON.logs, group: '概览' },
@@ -764,6 +805,7 @@
     ];
 
     let current = 'dashboard';
+    const mgmtState = { area: 'catalog', tab: 'models', brandId: null, routeId: null };
     let currentRows = [];
     let currentFiltered = [];
     let page = 1;
@@ -864,32 +906,68 @@
     };
 
     // ============ 导航 ============
+    function navKey() {
+      if (MGMT[current]) return current;
+      return TABLE_MGMT[current] ? TABLE_MGMT[current].area : current;
+    }
     function renderNav() {
       const overview = MODULES.filter(m => m.group === '概览').map(m => navItem(m.key, m.icon, m.label)).join('');
       const system = MODULES.filter(m => m.group === '系统').map(m => navItem(m.key, m.icon, m.label)).join('');
       const contentModules = MODULES.filter(m => m.group === '内容').map(m => navItem(m.key, m.icon, m.label)).join('');
-      const content = Object.entries(TABLES).map(([k, t]) => navItem(k, t.icon, t.label)).join('');
+      const content = Object.entries(MGMT).map(([k, m]) => navItem(k, m.icon, m.label)).join('');
       const html = `
         <div class="nav-group">概览</div>${overview}
-        <div class="nav-group">内容管理</div>${contentModules}${content}
+        <div class="nav-group">内容管理</div>${content}${contentModules}
         <div class="nav-group">系统</div>${system}`;
       document.getElementById('nav').innerHTML = html;
+      const active = navKey();
       document.querySelectorAll('.nav-item').forEach(el => {
-        el.classList.toggle('active', el.dataset.key === current);
+        el.classList.toggle('active', el.dataset.key === active);
       });
     }
     function navItem(key, icon, label) {
       return `<button class="nav-item" data-key="${key}" onclick="switchView('${key}')"><span class="ico">${icon}</span>${label}</button>`;
     }
+    function mgmtTable(area = mgmtState.area) {
+      const a = MGMT[area];
+      if (!a) return null;
+      if (a.tabs) return (a.tabs.find(t => t.key === mgmtState.tab) || a.tabs[0]).table;
+      return a.table;
+    }
+    async function openMgmt(area, opts = {}) {
+      const a = MGMT[area];
+      if (!a) return;
+      mgmtState.area = area;
+      mgmtState.tab = opts.tab || a.defaultTab || (a.tabs ? a.tabs[0].key : null);
+      mgmtState.brandId = opts.brandId ?? null;
+      mgmtState.routeId = opts.routeId ?? null;
+      current = mgmtTable(area);
+      page = 1;
+      renderNav();
+      document.getElementById('tabEyebrow').textContent = '内容管理';
+      document.getElementById('tabTitle').textContent = a.label;
+      await refsReady;
+      await loadTable();
+    }
+    window.openMgmt = openMgmt;
+    window.switchMgmtTab = async (tab) => { mgmtState.tab = tab; mgmtState.brandId = null; mgmtState.routeId = null; current = mgmtTable(); page = 1; await loadTable(); };
+    window.setMgmtBrand = (v) => { mgmtState.brandId = v ? Number(v) : null; page = 1; renderTable(); };
+    window.setMgmtRoute = (v) => { mgmtState.routeId = v || null; page = 1; renderTable(); };
+    window.viewBrandModels = (id) => openMgmt('catalog', { tab: 'models', brandId: id });
+    window.openRouteCheckpoints = (id) => openMgmt('checkpoints', { routeId: id });
     window.switchView = async (key) => {
+      if (MGMT[key] || TABLE_MGMT[key]) {
+        const target = MGMT[key] ? { area: key } : TABLE_MGMT[key];
+        return openMgmt(target.area, { tab: target.tab });
+      }
       current = key;
       page = 1;
       renderNav();
-      const t = TABLES[key];
+      const sub = document.getElementById('subbar'); if (sub) sub.innerHTML = '';
       const mod = MODULES.find(m => m.key === key);
-      document.getElementById('tabEyebrow').textContent = t ? '内容管理' : (mod ? mod.group : '');
-      document.getElementById('tabTitle').textContent = t ? t.label
-        : key === 'dashboard' ? '数据监测'
+      document.getElementById('tabEyebrow').textContent = mod ? mod.group : '';
+      document.getElementById('tabTitle').textContent =
+        key === 'dashboard' ? '数据监测'
         : key === 'assets' ? '素材库'
         : key === 'logs' ? '操作日志'
         : key === 'feedback' ? '用户反馈'
@@ -1556,12 +1634,52 @@
     };
 
     // ============ 内容列表 ============
+    function mgmtSubbarHtml() {
+      const a = MGMT[mgmtState.area];
+      if (!a) return '';
+      const tabs = a.tabs ? `<div class="subnav">${a.tabs.map(t =>
+        `<button class="${t.key === mgmtState.tab ? 'active' : ''}" onclick="switchMgmtTab('${t.key}')">${t.label}</button>`
+      ).join('')}</div>` : '';
+      const hints = {
+        models: '先按品牌定位，再维护该品牌下的车型；车型图建议使用透明底 PNG。',
+        brands: '品牌是车型的上层维度：先建品牌，再到「车型」里添加具体车型。',
+        routes: '路线是骑行、打卡与徽章的载体；在某条路线行点「打卡点」即可维护该线打卡点。',
+        checkpoints: '按路线维护起点、途经点与终点；起点 = 序号最小且有坐标，终点 = 序号最大且有坐标。',
+        badges: '徽章可关联到路线，作为路线成就展示；也可留空作为全局徽章。',
+      };
+      return `<div class="subbar">${tabs}<div class="mgmt-hint">${hints[current] || ''}</div></div>`;
+    }
+    function mgmtFilterHtml() {
+      if (current === 'models') {
+        const opts = (refCache.brands || []).map(b =>
+          `<option value="${b.id}"${String(mgmtState.brandId) === String(b.id) ? ' selected' : ''}>${esc(b.name)}</option>`).join('');
+        return `<select class="filter-sel" onchange="setMgmtBrand(this.value)"><option value="">全部品牌</option>${opts}</select>`;
+      }
+      if (current === 'checkpoints' || current === 'badges') {
+        const opts = (refCache.routes || []).map(r =>
+          `<option value="${r.id}"${String(mgmtState.routeId) === String(r.id) ? ' selected' : ''}>${esc(r.name)}</option>`).join('');
+        const none = current === 'badges'
+          ? `<option value="__none"${mgmtState.routeId === '__none' ? ' selected' : ''}>未关联路线</option>` : '';
+        return `<select class="filter-sel" onchange="setMgmtRoute(this.value)"><option value="">全部路线</option>${opts}${none}</select>`;
+      }
+      return '';
+    }
+    function addLabel() {
+      return current === 'models' ? '＋ 新增车型'
+        : current === 'brands' ? '＋ 新增品牌'
+        : current === 'routes' ? '＋ 新增路线'
+        : current === 'checkpoints' ? '＋ 新增打卡点'
+        : current === 'badges' ? '＋ 新增徽章' : '＋ 新增';
+    }
     async function loadTable() {
       const t = TABLES[current];
       document.getElementById('tools').innerHTML = `
-        <input type="search" id="searchInput" placeholder="搜索…" oninput="onSearch()">
+        ${mgmtFilterHtml()}
+        <input type="search" id="searchInput" placeholder="搜索${t.label}…" oninput="onSearch()">
         <button class="btn-ghost btn-sm" onclick="exportCsv()">导出 CSV</button>
-        <button class="btn-primary btn-sm" onclick="openForm()">＋ 新增</button>`;
+        <button class="btn-primary btn-sm" onclick="openForm()">${addLabel()}</button>`;
+      const sub = document.getElementById('subbar');
+      if (sub) sub.innerHTML = mgmtSubbarHtml();
       const { data, error } = await supabase.from(current).select('*').order(t.order);
       if (error) { document.getElementById('view').innerHTML = `<div class="empty">${esc(error.message)}</div>`; return; }
       currentRows = data || [];
@@ -1606,43 +1724,62 @@
 
     function renderTable() {
       const t = TABLES[current];
+      let rows = currentRows;
+      if (current === 'models' && mgmtState.brandId) {
+        rows = rows.filter(r => String(r.brand_id) === String(mgmtState.brandId));
+      }
+      if (current === 'checkpoints' || current === 'badges') {
+        if (mgmtState.routeId === '__none') rows = rows.filter(r => !r.route_id);
+        else if (mgmtState.routeId) rows = rows.filter(r => String(r.route_id) === String(mgmtState.routeId));
+      }
       const q = (document.getElementById('searchInput')?.value || '').trim().toLowerCase();
       const searchable = t.cols.filter(c => !c.ref || c.ref === 'brands' || c.ref === 'routes');
       currentFiltered = q
-        ? currentRows.filter(r => searchable.some(c => {
+        ? rows.filter(r => searchable.some(c => {
             let v = r[c.k];
             if (c.ref) v = refCache[c.ref]?.find(x => x.id === v)?.[c.refLabel] ?? v;
             return String(v ?? '').toLowerCase().includes(q);
           }))
-        : currentRows;
+        : rows;
       const total = currentFiltered.length;
       const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
       if (page > pages) page = pages;
       const slice = currentFiltered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
       const view = document.getElementById('view');
       if (!slice.length) {
-        view.innerHTML = `<div class="empty">${q ? '没有匹配「' + esc(q) + '」的记录' : '暂无数据，点右上角"＋ 新增"添加'}</div>`;
+        const narrowed = !!(q || mgmtState.brandId || mgmtState.routeId);
+        const msg = q ? '没有匹配「' + esc(q) + '」的记录'
+          : narrowed ? '当前筛选下暂无记录，可切换筛选或新增'
+          : '暂无数据，点右上角「' + addLabel().replace('＋ ', '') + '」添加';
+        view.innerHTML = `<div class="empty">${msg}</div>`;
         return;
       }
-      const keys = t.cols.map(c => c.k);
-      const head = keys.map(k => `<th>${t.cols.find(c => c.k === k).l}</th>`).join('')
+      const cols = (LIST_COLS[current] || t.cols.map(c => c.k))
+        .map(k => t.cols.find(c => c.k === k)).filter(Boolean);
+      const keys = cols.map(c => c.k);
+      const head = cols.map(c => `<th>${c.l}</th>`).join('')
         + (current === 'routes' ? '<th>打卡点</th>' : '')
         + (current === 'checkpoints' ? '<th>角色</th>' : '')
         + '<th>操作</th>';
-      const rows = slice.map(row => {
+      const bodyRows = slice.map(row => {
         const tds = keys.map(k => {
           let v = row[k];
-          const col = t.cols.find(c => c.k === k);
+          const col = cols.find(c => c.k === k);
           if (col.ref) v = refCache[col.ref]?.find(r => r.id === v)?.[col.refLabel] ?? v;
           return `<td>${fmt(v)}</td>`;
         }).join('');
         const extra = current === 'routes' ? `<td>${cpCell(row)}</td>`
           : (current === 'checkpoints' ? `<td>${cpRole(row)}</td>` : '');
-        return `<tr>${tds}${extra}<td><div class="row-actions">
+        const jump = current === 'brands'
+          ? `<button class="btn-ghost btn-sm" onclick="viewBrandModels(${row.id})">查看车型</button>`
+          : current === 'routes'
+          ? `<button class="btn-ghost btn-sm" onclick="openRouteCheckpoints(${row.id})">管理打卡点</button>`
+          : '';
+        return `<tr>${tds}${extra}<td><div class="row-actions">${jump}
           <button class="btn-ghost btn-sm" onclick="openForm(${row.id})">编辑</button>
           <button class="btn-danger btn-sm" onclick="delRow(${row.id})">删除</button></div></td></tr>`;
       }).join('');
-      view.innerHTML = `<div class="card" style="overflow-x:auto"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>
+      view.innerHTML = `<div class="card" style="overflow-x:auto"><table class="mgmt" style="min-width:${Math.max(720, keys.length * 104)}px"><thead><tr>${head}</tr></thead><tbody>${bodyRows}</tbody></table></div>
         <div class="pager">
           <span>共 ${total} 条</span>
           <button class="btn-ghost btn-sm" ${page <= 1 ? 'disabled' : ''} onclick="goPage(${page - 1})">上一页</button>
@@ -1675,6 +1812,12 @@
     window.openForm = (id) => {
       const t = TABLES[current];
       const row = currentRows.find(r => r.id === id) || {};
+      if (!id) {
+        if (current === 'models' && mgmtState.brandId) row.brand_id = mgmtState.brandId;
+        if ((current === 'checkpoints' || current === 'badges') && mgmtState.routeId && mgmtState.routeId !== '__none') {
+          row.route_id = mgmtState.routeId;
+        }
+      }
       const groupHtml = GROUPS.map(g => {
         const cols = t.cols.filter(c => c.g === g.key);
         if (!cols.length) return '';
