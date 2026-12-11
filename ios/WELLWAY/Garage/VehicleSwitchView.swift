@@ -67,7 +67,7 @@ struct VehicleSwitchView: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 52)
                             .background(Color.black)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                     }
                     .buttonStyle(SolidPressStyle())
                     .padding(.horizontal, 20)
@@ -171,7 +171,7 @@ struct VehicleSwitchView: View {
                 HStack(spacing: 12) {
                     block
                         .frame(width: 84, height: 60)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                     VStack(alignment: .leading, spacing: 8) {
                         block.frame(width: 58, height: 11).clipShape(Capsule())
                         block.frame(width: 118, height: 17).clipShape(Capsule())
@@ -226,7 +226,7 @@ struct VehicleSwitchView: View {
                                         .padding(.horizontal, 5)
                                         .frame(height: 16)
                                         .background(Theme.lightField)
-                                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                        .clipShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
                                         .layoutPriority(1)
                                 }
                             }
@@ -292,7 +292,7 @@ struct VehicleSwitchView: View {
             }
         }
         .frame(width: 84, height: 60)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
     }
 
     /// 空状态：还没有车辆 —— 直接添加，不引导去首页车库

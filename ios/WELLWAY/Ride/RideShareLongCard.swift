@@ -93,7 +93,7 @@ struct RideShareLongCard: View {
 
     private var mapPanel: some View {
         ZStack(alignment: .bottomTrailing) {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
                 .fill(Theme.darkCard)
 
             if let mapImage {
@@ -101,9 +101,9 @@ struct RideShareLongCard: View {
                     .resizable()
                     .scaledToFill()
                     .frame(width: Self.mapSize.width, height: Self.mapSize.height)
-                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
                             .stroke(Color.white.opacity(0.12), lineWidth: 1)
                     }
 
@@ -114,7 +114,7 @@ struct RideShareLongCard: View {
                 )
                 .frame(height: 120)
                 .frame(maxHeight: .infinity, alignment: .bottom)
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
                 .allowsHitTesting(false)
 
                 Text("地图数据 © Apple")
@@ -191,7 +191,7 @@ struct RideShareLongCard: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
                 .background(Color.white.opacity(0.06))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
             }
             Spacer(minLength: 0)
         }

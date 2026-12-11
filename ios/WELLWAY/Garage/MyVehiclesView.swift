@@ -82,7 +82,7 @@ struct MyVehiclesView: View {
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 52)
                                 .background(Color.black)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                         }
                         .buttonStyle(SolidPressStyle())
                         .padding(.horizontal, 20)
@@ -157,7 +157,7 @@ struct MyVehiclesView: View {
                 VehiclePhotoSheet(garage: garage, vehicle: vehicle)
                     .fittedSheetHeight(fallback: 400, maxHeight: 620)
                     .presentationDragIndicator(.hidden)
-                    .presentationCornerRadius(24)
+                    .presentationCornerRadius(Radius.sheet)
                     .presentationBackground(Color.white)
             }
         }
@@ -197,7 +197,7 @@ struct MyVehiclesView: View {
                 // 默认 detent，纯文字操作表下方会空出一大块白。
                 .presentationDetents([.height(isEffectiveDefault(garage, vehicle) ? 248 : 300)])
                 .presentationDragIndicator(.hidden)
-                .presentationCornerRadius(24)
+                .presentationCornerRadius(Radius.sheet)
                 .presentationBackground(Color.white)
             }
         }
@@ -283,9 +283,9 @@ struct MyVehiclesView: View {
             .padding(.horizontal, 20)
             .frame(height: 52)
             .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                     .stroke(Theme.separator, lineWidth: 1)
             )
             .shadow(color: .black.opacity(0.10), radius: 18, y: 6)
@@ -325,14 +325,14 @@ struct MyVehiclesView: View {
                 HStack(spacing: 14) {
                     block
                         .frame(width: 88, height: 58)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                     VStack(alignment: .leading, spacing: 7) {
                         block
                             .frame(width: 58, height: 10)
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
                         block
                             .frame(width: 112, height: 17)
-                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
                     }
                     Spacer(minLength: 8)
                     block
@@ -361,7 +361,7 @@ struct MyVehiclesView: View {
                     Image(uiImage: photo)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                 } else {
                     ModelImage(model: garage.model(for: vehicle.modelId), artPadding: 2)
                 }
@@ -391,7 +391,7 @@ struct MyVehiclesView: View {
                             .padding(.horizontal, 5)
                             .frame(height: 16)
                             .background(Theme.lightField)
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
                             .layoutPriority(1)
                     }
                     // 同款多辆才出现的区分标记：跟在车型名后，避免被读成品牌的一部分
@@ -402,7 +402,7 @@ struct MyVehiclesView: View {
                             .padding(.horizontal, 5)
                             .frame(height: 16)
                             .background(Theme.lightField)
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
                             .layoutPriority(1)
                     }
                 }
@@ -595,7 +595,7 @@ private struct VehiclePhotoSheet: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
                         .background(Color.black)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(SolidPressStyle())
@@ -639,7 +639,7 @@ private struct VehiclePhotoSheet: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
                     .background(Color.black)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 }
                 .buttonStyle(SolidPressStyle())
                 .allowsHitTesting(!isSaving)
@@ -708,7 +708,7 @@ private struct VehiclePhotoSheet: View {
             // 车型图是透明抠图：垫浅灰面板会在车周围留一圈灰底，和车库首页的透明底不一致。
             // 换成白底后透明图直接落在页面上；用户自选照片会铺满整个区域，不受影响。
             .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
     }
     private func save() async {
         guard let userId = auth.user?.id, let photoData else { return }

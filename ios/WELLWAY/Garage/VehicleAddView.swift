@@ -48,14 +48,14 @@ struct VehicleAddView: View {
                                     .resizable()
                                     .scaledToFill()
                                     .frame(width: 64, height: 64)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                             } else {
                                 Image(systemName: "camera.fill")
                                     .font(.system(size: 22))
                                     .foregroundStyle(Theme.primary)
                                     .frame(width: 64, height: 64)
                                     .background(Theme.primary.opacity(0.1))
-                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                             }
                             Text("上传车辆照片")
                                 .foregroundStyle(Theme.primary)

@@ -722,7 +722,7 @@ struct RouteDetailView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
                     .background(routeCoordinatesUnavailable ? Theme.lightField : Color.black)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
             }
             .buttonStyle(SolidPressStyle())
             .padding(.horizontal, 20)
@@ -946,7 +946,7 @@ private struct ElevationLoadingChart: View {
             let w = proxy.size.width
             let h = proxy.size.height
             ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                     .fill(Theme.lightField)
 
                 Path { path in
@@ -980,7 +980,7 @@ private struct ElevationLoadingChart: View {
                 .frame(width: w * 0.45)
                 .offset(x: w * shimmer)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
             .task(id: reduceMotion) {
                 guard !reduceMotion else {
                     shimmer = 0

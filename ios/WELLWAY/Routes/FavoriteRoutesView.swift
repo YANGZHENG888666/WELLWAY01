@@ -125,7 +125,7 @@ struct FavoriteRoutesView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
                 .background(Color.black)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         }
         .buttonStyle(SolidPressStyle())
         .accessibilityHint("前往路线页挑选并收藏路线")

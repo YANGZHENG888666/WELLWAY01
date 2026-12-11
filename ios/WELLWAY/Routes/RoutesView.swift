@@ -247,7 +247,7 @@ struct RoutesView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
                 .background(Color.black)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         }
         .buttonStyle(SolidPressStyle())
         .accessibilityHint(hasOnlyFavoriteFilter ? "关闭收藏筛选并显示全部路线" : "清除搜索词和全部筛选条件")
@@ -268,7 +268,7 @@ struct RoutesView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
                 .background(Color.black)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         }
         .buttonStyle(SolidPressStyle())
         .accessibilityHint("重新加载路线列表")
@@ -448,7 +448,7 @@ struct RoutesView: View {
                     .padding(16)
                     .frame(maxWidth: .infinity)
                     .background(Theme.darkBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 }
                 .buttonStyle(CardPressStyle(scale: 0.98))
                 .accessibilityLabel("自由骑行")
@@ -486,9 +486,9 @@ struct RoutesView: View {
                 .padding(16)
                 .frame(maxWidth: .infinity)
                 .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                         .stroke(Theme.lightField, lineWidth: 1)
                 }
                 .accessibilityElement(children: .combine)
@@ -694,15 +694,21 @@ struct RoutesView: View {
             title: regionDisplay,
             accessibilityLabel: regionDisplay,
             accessibilityHint: "选择省份和城市",
-            fontSize: 12,
-            fontWeight: .bold,
-            color: active ? Color.white : Theme.textSecondary,
+            fontSize: 13,
+            fontWeight: active ? .semibold : .medium,
+            color: active ? Color.white : Theme.textPrimary,
             menu: regionMenu
         )
         .frame(maxWidth: .infinity)
-        .frame(height: 38)
-        .background(active ? Theme.textPrimary : Theme.chipBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .frame(height: 36)
+        .background(active ? Theme.textPrimary : Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+        .overlay {
+            if !active {
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                    .stroke(Theme.cardStroke, lineWidth: 1)
+            }
+        }
     }
 
     private var regionMenu: UIMenu {
@@ -754,15 +760,21 @@ struct RoutesView: View {
             title: "\(label) \(selection.wrappedValue)",
             accessibilityLabel: "\(label) \(spokenDistanceOption(selection.wrappedValue))",
             accessibilityHint: "筛选\(label)",
-            fontSize: 12,
-            fontWeight: .bold,
-            color: active ? Color.white : Theme.textSecondary,
+            fontSize: 13,
+            fontWeight: active ? .semibold : .medium,
+            color: active ? Color.white : Theme.textPrimary,
             menu: UIMenu(children: actions)
         )
         .frame(maxWidth: .infinity)
-        .frame(height: 38)
-        .background(active ? Theme.textPrimary : Theme.chipBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .frame(height: 36)
+        .background(active ? Theme.textPrimary : Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+        .overlay {
+            if !active {
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                    .stroke(Theme.cardStroke, lineWidth: 1)
+            }
+        }
     }
 
 
@@ -1389,7 +1401,7 @@ struct RouteMapFullscreenView: View {
                         .foregroundColor(.black)
                         .frame(width: 200, height: 48)
                         .background(Color.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                 }
                 .buttonStyle(SolidPressStyle())
 
@@ -1503,16 +1515,16 @@ struct RouteSkeletonList: View {
                 ForEach(0..<4, id: \.self) { _ in
                     // 与真实路线卡同构：16:9 全宽地图/封面，标题与元信息悬浮在右下。
                     ZStack(alignment: .bottomTrailing) {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                             .fill(block)
 
                         VStack(alignment: .trailing, spacing: 7) {
                             line
                                 .frame(width: 124, height: 14)
-                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
                             line
                                 .frame(width: 164, height: 10)
-                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
                         }
                         .padding(.trailing, 16)
                         .padding(.bottom, 16)
@@ -1539,65 +1551,35 @@ struct RouteListCard: View {
     let accessibilityLabel: String
     let isFavorite: Bool
 
-    /// 只有后台上传了封面/路线图时才需要压暗层：照片和反色的白底路线图都可能偏亮。
-    private var needsImageScrim: Bool {
-        route.displayImageURL != nil
-    }
-
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            Theme.darkBackground
+            Color.white
 
             RouteThumbnailView(route: route, checkpoints: checkpoints)
 
-            // 只压右侧：左半屏保留真实地图/封面的亮度，右半屏逐步压深，
-            // 让白字在浅色地图和摄影封面上都能站住。
-            // 没有上传封面时卡片是深色底(深色地图快照或纯轨迹)，再压一层会把落在右半边的
-            // 终点方块压成灰色，同一列表里终点颜色忽深忽浅，所以这种情况直接省掉。
-            if needsImageScrim {
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.18),
-                        .init(color: .black.opacity(0.16), location: 0.48),
-                        .init(color: .black.opacity(0.40), location: 0.74),
-                        .init(color: .black.opacity(0.58), location: 1.0)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            }
-
-            // 没有封面时卡片是深色地图快照：右半边常压着地图自带的白字路名，
-            // 整幅压暗会把终点方块一起压灰，所以只在文字所在的右中区域垫暗角。
-            // 宽度用比例而不是定值：120pt 高的卡片在 SE(335pt 宽) 和 Pro(362pt 宽)
-            // 上都要让「赛道图 → 文字」的过渡落在同一个位置，定值会随卡宽偏移。
-            if !needsImageScrim {
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .clear, location: 0.34),
-                        .init(color: .black.opacity(0.26), location: 0.50),
-                        .init(color: .black.opacity(0.68), location: 0.74),
-                        .init(color: .black.opacity(0.84), location: 1)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .allowsHitTesting(false)
-            }
+            // 浅色地图/封面统一往右侧渐隐到白色，让深色文字始终有稳定的承托。
+            LinearGradient(
+                stops: [
+                    .init(color: .white.opacity(0), location: 0.26),
+                    .init(color: .white.opacity(0.72), location: 0.54),
+                    .init(color: .white.opacity(0.96), location: 0.76),
+                    .init(color: .white, location: 1)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .allowsHitTesting(false)
 
             VStack(alignment: .trailing, spacing: 3) {
                 Text(route.name)
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
-                    .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
                 // 选路线时"在哪、多远、难度"是决策信息，保留一行副标题
                 Text(subtitle)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.90))
+                    .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
-                    .shadow(color: .black.opacity(0.30), radius: 3, y: 1)
             }
             .frame(maxHeight: .infinity, alignment: .center)
             .padding(.trailing, 16)
@@ -1605,19 +1587,18 @@ struct RouteListCard: View {
         .frame(maxWidth: .infinity)
         .frame(height: 120)
         .clipped()
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .overlay(alignment: .topTrailing) {
             if isFavorite {
                 Image(systemName: "star.fill")
-                    // 9pt 星在深色卡片上几乎看不出形状；抬高一级并换浅色底托住，
-                    // 只做「已收藏」指示，不加点击态，避免暗示这里能直接切换收藏。
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(Theme.textPrimary)
                     .frame(width: 24, height: 24)
-                    .background(Color.white.opacity(0.18))
+                    .background(Color.white.opacity(0.92))
                     .clipShape(Circle())
+                    .shadow(color: Color.black.opacity(0.10), radius: 4, y: 1)
                     .padding(10)
                     .accessibilityHidden(true)
             }
@@ -1628,8 +1609,8 @@ struct RouteListCard: View {
 
 // MARK: - 路线缩略图（上传封面 / 赛道轨迹）
 
-/// 列表与出发页共用：后台上传封面优先，没有封面时用打卡点画纯赛道轨迹。
-/// 不使用地图截图，避免每张卡片重复 Apple Maps 版权标，也让路线索引更像赛历。
+/// 列表与出发页共用：后台上传封面优先；没有封面时使用浅色真实地图快照。
+/// 地图尚未返回时只画浅色底和真实打卡点轨迹，不再使用深色示意图。
 struct RouteThumbnailView: View {
     let route: Route
     let checkpoints: [Checkpoint]
@@ -1642,6 +1623,8 @@ struct RouteThumbnailView: View {
 
     /// 后台上传的封面：下载完成后必须写回状态，否则首帧渲染不会刷新
     @State private var coverImage: UIImage?
+    /// 没有封面时用真实地图快照，而不是深色赛道示意图。
+    @State private var mapImage: UIImage?
 
     private var remoteURL: URL? {
         // map_url 是整页导出的旧路线图：铺满会把两端裁掉，也会盖住起终点标记。
@@ -1665,6 +1648,23 @@ struct RouteThumbnailView: View {
 
     private var unitPoints: [CGPoint] {
         trackUnitPoints(checkpoints.sorted { $0.seq < $1.seq })
+    }
+
+    private var trackCoordinates: [CLLocationCoordinate2D] {
+        checkpoints
+            .sorted { $0.seq < $1.seq }
+            .compactMap { checkpoint in
+                guard let lat = checkpoint.lat, let lng = checkpoint.lng,
+                      abs(lat) <= 90, abs(lng) <= 180 else { return nil }
+                return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+            }
+    }
+
+    private func mapTaskKey(_ size: CGSize) -> String {
+        let rounded = trackCoordinates.map {
+            "\(Int(($0.latitude * 100_000).rounded())):\(Int(($0.longitude * 100_000).rounded()))"
+        }.joined(separator: ",")
+        return "\(Int(size.width.rounded()))x\(Int(size.height.rounded()))-\(rounded)"
     }
 
     private func trackRect(in size: CGSize) -> CGRect {
@@ -1698,34 +1698,39 @@ struct RouteThumbnailView: View {
             let rect = trackRect(in: size)
 
             ZStack {
-                Theme.darkBackground
+                Theme.bandBackground
 
-                    // 地图快照还没回来时只剩一条线，纯黑底会被读成「图挂了」；
-                    // 加一层很淡的中心辉光，让占位看起来是设计，而不是失败
-                    RadialGradient(
-                        colors: [Color.white.opacity(0.055), .clear],
-                        center: .center,
-                        startRadius: 6,
-                        endRadius: max(size.width, size.height) * 0.62
-                    )
-
+                if let mapImage {
+                    Image(uiImage: mapImage)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    // 地图/封面都还没回来时先给浅色底 + 深色轨迹，
+                    // 占位本身是完整的设计，不会出现一块黑。
                     TrackPreview(
                         unitPoints: unitPoints,
                         trackRect: rect,
                         startDot: CGPoint(x: rect.minX, y: rect.maxY),
                         endDot: CGPoint(x: rect.maxX, y: rect.minY),
                         dotSize: max(13, size.height * 0.12),
-                        trackColor: .white,
+                        trackColor: Theme.textPrimary,
                         startColor: Theme.success,
-                        endColor: .white,
-                        endSquare: true
+                        endColor: Theme.textPrimary
                     )
+                }
 
                 if let downloadedCover {
                     Image(uiImage: downloadedCover)
                         .resizable()
                         .scaledToFill()
                 }
+            }
+            .task(id: mapTaskKey(size)) {
+                guard downloadedCover == nil, mapImage == nil, trackCoordinates.count >= 2 else { return }
+                mapImage = await RouteSnapshotRenderer.render(
+                    track: trackCoordinates,
+                    size: size
+                )
             }
         }
         .clipped()
@@ -1740,6 +1745,86 @@ struct RouteThumbnailView: View {
             guard let image else { return }
             coverImage = image
         }
+    }
+}
+
+/// 路线卡地图底图：真实 MapKit 快照 + 深色轨迹，浅色底保证卡片永远不是黑的。
+private enum RouteSnapshotRenderer {
+    private static let cache = NSCache<NSString, UIImage>()
+
+    static func render(track: [CLLocationCoordinate2D], size: CGSize) async -> UIImage? {
+        guard track.count >= 2, size.width >= 24, size.height >= 24 else { return nil }
+        let lats = track.map(\.latitude)
+        let lngs = track.map(\.longitude)
+        guard let minLat = lats.min(), let maxLat = lats.max(),
+              let minLng = lngs.min(), let maxLng = lngs.max() else { return nil }
+
+        let key = "\(Int(size.width.rounded()))x\(Int(size.height.rounded()))-"
+            + track.map { "\(Int(($0.latitude * 100_000).rounded())):\(Int(($0.longitude * 100_000).rounded()))" }
+                .joined(separator: ",") as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+
+        let center = CLLocationCoordinate2D(
+            latitude: (minLat + maxLat) / 2,
+            longitude: (minLng + maxLng) / 2
+        )
+        let span = MKCoordinateSpan(
+            latitudeDelta: max((maxLat - minLat) * 1.36, 0.008),
+            longitudeDelta: max((maxLng - minLng) * 1.36, 0.008)
+        )
+
+        let options = MKMapSnapshotter.Options()
+        options.region = MKCoordinateRegion(center: center, span: span)
+        options.size = size
+        options.scale = max(UIScreen.main.scale, 2)
+        options.traitCollection = UITraitCollection(userInterfaceStyle: .light)
+        options.mapType = .standard
+        options.showsBuildings = false
+        options.pointOfInterestFilter = .excludingAll
+
+        guard let snapshot = try? await withCheckedThrowingContinuation({ (continuation: CheckedContinuation<MKMapSnapshotter.Snapshot, Error>) in
+            MKMapSnapshotter(options: options).start(with: .global(qos: .userInitiated)) { snap, error in
+                if let snap {
+                    continuation.resume(returning: snap)
+                } else {
+                    continuation.resume(throwing: error ?? URLError(.unknown))
+                }
+            }
+        }) else { return nil }
+
+        let points = track.map { snapshot.point(for: $0) }
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let image = renderer.image { _ in
+            snapshot.image.draw(in: CGRect(origin: .zero, size: size))
+            guard let start = points.first, let end = points.last else { return }
+
+            let path = UIBezierPath()
+            path.move(to: start)
+            for point in points.dropFirst() { path.addLine(to: point) }
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+
+            UIColor.white.withAlphaComponent(0.92).setStroke()
+            path.lineWidth = 6
+            path.stroke()
+            UIColor(white: 0.10, alpha: 0.92).setStroke()
+            path.lineWidth = 2.6
+            path.stroke()
+
+            drawDot(start, color: UIColor(red: 0.98, green: 0.16, blue: 0.32, alpha: 1), radius: 4.5)
+            drawDot(end, color: UIColor(white: 0.10, alpha: 1), radius: 3.8)
+        }
+        cache.setObject(image, forKey: key)
+        return image
+    }
+
+    private static func drawDot(_ point: CGPoint, color: UIColor, radius: CGFloat) {
+        UIColor.white.setFill()
+        UIBezierPath(ovalIn: CGRect(x: point.x - radius - 1.6, y: point.y - radius - 1.6,
+                                    width: (radius + 1.6) * 2, height: (radius + 1.6) * 2)).fill()
+        color.setFill()
+        UIBezierPath(ovalIn: CGRect(x: point.x - radius, y: point.y - radius,
+                                    width: radius * 2, height: radius * 2)).fill()
     }
 }
 

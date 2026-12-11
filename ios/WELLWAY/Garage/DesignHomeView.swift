@@ -3,6 +3,7 @@ import UIKit
 import CoreLocation
 import Combine
 import MapKit
+import CoreImage
 
 /// 首页车辆卡片的骑行统计(总里程/次数/时长),无数据时隐藏
 struct RideStats {
@@ -86,14 +87,136 @@ private enum NearbyMapLayer: String, CaseIterable, Identifiable {
     }
 }
 
+/// 首页「附近骑行动态」的静态地图缩略图。
+///
+/// 这块地图不接受任何手势（点击整块跳全屏地图），却以常驻 MapKit 视图的
+/// 形式夹在纵向 ScrollView 里：滚动时地图表面要持续参与合成，黑白图层还要
+/// 再叠一层 saturation 滤镜，整页手感会被拖慢。改成一次性快照位图后，
+/// 滚动只剩普通图片合成，图层切换或定位变化时再重新出图。
+private struct NearbyMapThumbnail: View {
+    let coordinate: CLLocationCoordinate2D
+    let layer: NearbyMapLayer
+
+    @State private var image: UIImage?
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color(red: 0.96, green: 0.955, blue: 0.94)
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                }
+            }
+            .task(id: NearbyMapSnapshotKey(coordinate: coordinate, layer: layer, size: geo.size)) {
+                image = await NearbyMapSnapshotRenderer.render(
+                    coordinate: coordinate,
+                    layer: layer,
+                    size: geo.size
+                )
+            }
+        }
+        .clipped()
+    }
+}
+
+private struct NearbyMapSnapshotKey: Hashable {
+    let latitude: Int
+    let longitude: Int
+    let layer: String
+    let width: Int
+    let height: Int
+
+    init(coordinate: CLLocationCoordinate2D, layer: NearbyMapLayer, size: CGSize) {
+        latitude = Int((coordinate.latitude * 10_000).rounded())
+        longitude = Int((coordinate.longitude * 10_000).rounded())
+        self.layer = layer.rawValue
+        width = Int(size.width.rounded())
+        height = Int(size.height.rounded())
+    }
+}
+
+private enum NearbyMapSnapshotRenderer {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 6
+        return cache
+    }()
+    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+
+    static func render(
+        coordinate: CLLocationCoordinate2D,
+        layer: NearbyMapLayer,
+        size: CGSize
+    ) async -> UIImage? {
+        guard size.width >= 8, size.height >= 8 else { return nil }
+
+        let key = NSString(string: "\(Int((coordinate.latitude * 10_000).rounded()))-"
+            + "\(Int((coordinate.longitude * 10_000).rounded()))-"
+            + "\(layer.rawValue)-\(Int(size.width.rounded()))x\(Int(size.height.rounded()))")
+        if let cached = cache.object(forKey: key) { return cached }
+
+        let options = MKMapSnapshotter.Options()
+        options.region = MKCoordinateRegion(
+            center: coordinate,
+            span: MKCoordinateSpan(latitudeDelta: 0.07, longitudeDelta: 0.07)
+        )
+        options.size = size
+        options.scale = UIScreen.main.scale
+        options.pointOfInterestFilter = .excludingAll
+        switch layer {
+        case .monochrome:
+            let config = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+            config.pointOfInterestFilter = .excludingAll
+            config.showsTraffic = false
+            options.preferredConfiguration = config
+        case .standard:
+            let config = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .default)
+            config.pointOfInterestFilter = .excludingAll
+            config.showsTraffic = false
+            options.preferredConfiguration = config
+        case .satellite:
+            options.preferredConfiguration = MKImageryMapConfiguration(elevationStyle: .realistic)
+        }
+
+        let snapshot: MKMapSnapshotter.Snapshot? = await withCheckedContinuation { continuation in
+            let snapshotter = MKMapSnapshotter(options: options)
+            snapshotter.start(with: .global(qos: .userInitiated)) { snapshot, _ in
+                withExtendedLifetime(snapshotter) {
+                    continuation.resume(returning: snapshot)
+                }
+            }
+        }
+        guard var image = snapshot?.image else { return nil }
+        // MapKit 没有原生灰度图层：黑白图层在快照生成时统一降饱和，
+        // 只做一次，不再让每次滚动都实时过滤整块地图。
+        if layer == .monochrome, let gray = desaturated(image) {
+            image = gray
+        }
+        cache.setObject(image, forKey: key)
+        return image
+    }
+
+    private static func desaturated(_ image: UIImage) -> UIImage? {
+        guard let input = CIImage(image: image),
+              let filter = CIFilter(name: "CIColorControls") else { return nil }
+        filter.setValue(input, forKey: kCIInputImageKey)
+        filter.setValue(0, forKey: kCIInputSaturationKey)
+        guard let output = filter.outputImage,
+              let rendered = ciContext.createCGImage(output, from: output.extent) else { return nil }
+        return UIImage(cgImage: rendered, scale: image.scale, orientation: .up)
+    }
+}
+
 /// 车库首页 v19(375×812 坐标)
 ///
 /// 版式：标题 → 车辆(左右滑动切换) → 车型/总里程 → 三项统计
-///      → 「本次出发」数据带(汽油/天气/路况，通栏浅色，无卡片盒)
-///      → 「上次骑行」 → 「开始骑行」
+///      → 「本次出发」双卡(天气 / 油价，等宽并排)
+///      → 「附近骑行动态」 → 「开始骑行」
 ///
 /// 设计原则：版块标题一律在容器之外，用排版建立层级而不是靠卡片堆叠；
-/// 只有存在比例关系的数据(路况)才用图表，其余保持数值 + 图标。
+/// 双卡只保留一个主数字加一行辅助信息，路况交给导航 App。
 struct DesignHomeView: View {
     let garage: GarageService
     var onAddVehicle: () -> Void
@@ -117,8 +240,6 @@ struct DesignHomeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedRoute: Route?
     @State private var vehicleIndex = 0
-    /// 横向车辆分页的实时偏移，供自定义翻页阈值判断方向
-    @State private var vehiclePagerTracker = ScrollPagingTracker()
     @State private var prevVehicleCount = 0
     @State private var detailVehicle: Vehicle?
     // 调试样本直接进初始状态：本机 CoreSimulator 没有前台窗口时
@@ -127,18 +248,14 @@ struct DesignHomeView: View {
     @State private var fuel: FuelQuote? = GaragePreviewData.fuel
     /// 车辆使用的汽油标号：影响首页油价卡展示与柱状图高亮
     @AppStorage("preferredFuelGrade") private var fuelGrade: Int = 95
+    /// 油价卡内嵌的横向分页：左右滑动切换 92/95/98，和车辆分页共用阈值逻辑
+    @State private var fuelPagerTracker = ScrollPagingTracker()
     @State private var province: String? = GaragePreviewData.isActive ? GaragePreviewData.province : nil
     @State private var city: String? = GaragePreviewData.isActive ? GaragePreviewData.city : nil
     @State private var locationFetcher = OneShotLocationFetcher()
     /// 最近一次拿到的当前位置：首页定位信息与「附近骑行动态」地图都以它为中心。
     /// 只用于画自己的位置，附近骑手的人数仍然只有服务端聚合结果。
     @State private var currentCoordinate: CLLocationCoordinate2D? = GaragePreviewData.isActive ? GaragePreviewData.coordinate : nil
-    /// 「附近骑行动态」缩略地图的镜头：跟随当前位置，只显示自己周围一小片区域。
-    /// 不随用户手势移动（地图本身禁用交互），避免缩略图被拖到与文案无关的地方。
-    @State private var nearbyCamera: MapCameraPosition = GaragePreviewData.isActive
-        ? .region(MKCoordinateRegion(center: GaragePreviewData.coordinate,
-                                     span: MKCoordinateSpan(latitudeDelta: 0.07, longitudeDelta: 0.07)))
-        : .automatic
     /// 地图图层是长期偏好，不随页面重建回到默认值。
     @AppStorage("homeNearbyMapLayer") private var nearbyMapLayerRawValue = NearbyMapLayer.monochrome.rawValue
     private var nearbyMapLayer: NearbyMapLayer {
@@ -154,7 +271,6 @@ struct DesignHomeView: View {
     @State private var nearbyLastLoaded: Date? = GaragePreviewData.isActive ? Date() : nil
     @State private var showFuelSheet = false
     @State private var showWeatherSheet = false
-    @State private var showTrafficSheet = false
     @State private var showRecords = false
     /// 点缩略地图 → 全屏地图（可缩放、可拖动、可切图层）。
     @State private var showsNearbyMap = false
@@ -303,31 +419,6 @@ struct DesignHomeView: View {
         return "\(Int(weather.current.temperature2m.rounded()))°"
     }
 
-    /// 路况：按出发时段做本地预估(0 畅通 / 1 缓行 / 2 拥堵)
-    private var trafficLevel: Int {
-        let hour = Calendar.current.component(.hour, from: Date())
-        if (7...9).contains(hour) || (17...19).contains(hour) { return 2 }
-        if (11...13).contains(hour) { return 1 }
-        return 0
-    }
-
-    /// 不展示虚构的"路况指数"，直接给状态词
-    private var trafficText: String {
-        switch trafficLevel {
-        case 0: return "畅通"
-        case 1: return "缓行"
-        default: return "拥堵"
-        }
-    }
-
-    private var trafficColor: Color {
-        switch trafficLevel {
-        case 0: return Color(red: 0x2E / 255, green: 0x9E / 255, blue: 0x6B / 255)
-        case 1: return Color(red: 0xD9 / 255, green: 0x94 / 255, blue: 0x00 / 255)
-        default: return Color(red: 0xD9 / 255, green: 0x44 / 255, blue: 0x3F / 255)
-        }
-    }
-
     private func fuelPrice(for grade: Int) -> Double? {
         switch grade {
         case 92: return fuel?.p92
@@ -348,11 +439,23 @@ struct DesignHomeView: View {
     }
 
     private var fuelPrimary: String {
-        guard let value = fuelPrice else { return "未更新" }
+        guard let value = fuelPrice else { return "—" }
         return String(format: "%.2f", value)
     }
 
     private var fuelLabel: String { "\(fuelGrade)号汽油" }
+
+    /// 油价卡内的分页位置：滑动写回 fuelGrade，点圆点则反向驱动滚动。
+    private var fuelPagerSelection: Binding<Int?> {
+        Binding(
+            get: { [92, 95, 98].contains(fuelGrade) ? fuelGrade : 95 },
+            set: { newValue in
+                guard let newValue, newValue != fuelGrade, [92, 95, 98].contains(newValue) else { return }
+                fuelGrade = newValue
+                Haptics.selection()
+            }
+        )
+    }
 
     /// 首页气温曲线：以当前整点为节点，前 4 小时 + 当前 + 后 4 小时，共 9 个点。
     /// 和风 24h 只有未来数据时退化成未来 8 小时，节点落在最左端。
@@ -459,9 +562,6 @@ struct DesignHomeView: View {
                 await loadWeather(force: true)
             }
         }
-        .sheet(isPresented: $showTrafficSheet) {
-            TrafficEstimateSheet(level: trafficLevel, status: trafficText, color: trafficColor)
-        }
         .fullScreenCover(isPresented: $showsNearbyMap, onDismiss: {
             guard pendingNearbyRoute else { return }
             pendingNearbyRoute = false
@@ -530,14 +630,12 @@ struct DesignHomeView: View {
             // 调试：直接展开对应弹窗，便于逐屏视觉复检
             let args = LaunchArguments.all
             guard args.contains("-vehicledetail") || args.contains("-fuel")
-                    || args.contains("-weathersheet") || args.contains("-trafficsheet") else { return }
+                    || args.contains("-weathersheet") else { return }
             try? await Task.sleep(nanoseconds: 4_500_000_000)
             if args.contains("-vehicledetail") {
                 detailVehicle = garage.vehicles.first
             } else if args.contains("-weathersheet") {
                 showWeatherSheet = true
-            } else if args.contains("-trafficsheet") {
-                showTrafficSheet = true
             } else {
                 showFuelSheet = true
             }
@@ -609,10 +707,6 @@ struct DesignHomeView: View {
         let loc = await locationFetcher.fetchLocation()
         if let location = loc {
             currentCoordinate = location.coordinate
-            nearbyCamera = .region(MKCoordinateRegion(
-                center: location.coordinate,
-                span: MKCoordinateSpan(latitudeDelta: 0.07, longitudeDelta: 0.07)
-            ))
             // 天气与油价互不依赖：并发请求，避免天气超时把油价一起拖住
             async let weatherSnapshot: WeatherSnapshot? = (needsWeather && !simulateWeatherFailure)
                 ? WeatherService.fetchSmart(
@@ -802,46 +896,31 @@ struct DesignHomeView: View {
 
     // MARK: - 车辆
 
-    /// 分页位置与当前车辆双向同步：左右滑动写回 vehicleIndex，
-    /// 点圆点、旁白调节或新增车辆后跳转时，也会滚到对应车辆。
-    private var vehiclePagerSelection: Binding<Int?> {
-        Binding(
-            get: {
-                guard !garage.vehicles.isEmpty else { return nil }
-                return min(max(vehicleIndex, 0), garage.vehicles.count - 1)
-            },
-            set: { newValue in
-                guard let newValue, newValue != vehicleIndex,
-                      garage.vehicles.indices.contains(newValue) else { return }
-                vehicleIndex = newValue
-            }
-        )
+    /// 只有车辆内容真的变了才重建分页宿主；仅仅切页时不能重建，
+    /// 否则 UIScrollView 里的 SwiftUI 内容会在减速途中被整棵替换。
+    private var vehiclePagerIdentity: AnyHashable {
+        garage.vehicles.map { vehicle in
+            let customPhoto = garage.photos[vehicle.id]
+                .map { "photo:\(ObjectIdentifier($0).hashValue)" } ?? "photo:-"
+            let modelImage = garage.model(for: vehicle.modelId)?.imageUrl ?? "-"
+            return "\(vehicle.id.uuidString)|\(vehicle.modelId)|\(vehicle.photoUrl ?? "-")|\(modelImage)|\(customPhoto)"
+        }
+        .joined(separator: ";")
     }
 
     @ViewBuilder
     private func vehicleLayer(width: CGFloat) -> some View {
-        // 车辆图用系统横向 ScrollView 分页，而不是自己挂 DragGesture：
-        // 这个页面外层是纵向 ScrollView，自定义拖动会在手势竞技场里
-        // 被系统滚动抢走，表现为「偶尔能动、多数时候很涩」。
-        // 也不要用 TabView(.page)：它底层的 UIPageViewController 会连同上下
-        // 拖拽一起接管，车库页纵向滚动会发涩。横向 ScrollView 让系统做
-        // 方向锁、跟手位移和分页回弹，纵向仍然归外层滚动。
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 0) {
-                ForEach(garage.vehicles.indices, id: \.self) { index in
-                    bikeImage(for: garage.vehicles[index])
-                        .containerRelativeFrame(.horizontal)
-                        .frame(height: bikeLayerHeight)
-                        .id(index)
-                }
-            }
-            .scrollTargetLayout()
-            .background(PagingOffsetReader(tracker: vehiclePagerTracker))
+        // 跟手阶段由 UIScrollView 原生处理；松手后不用系统的指数减速，
+        // 而是用定长 Hermite 曲线接住离手速度、一次贴到页中心并停住。
+        FlickPagingView(
+            index: $vehicleIndex,
+            pageCount: garage.vehicles.count,
+            pageWidth: width,
+            pageHeight: bikeLayerHeight,
+            identity: vehiclePagerIdentity
+        ) { index in
+            bikeImage(for: garage.vehicles[index])
         }
-        .scrollTargetBehavior(FlickPagingBehavior(tracker: vehiclePagerTracker))
-        .pagingCoordinateSpace()
-        .scrollPosition(id: vehiclePagerSelection)
-        .scrollIndicators(.hidden)
         .frame(width: width, height: bikeLayerHeight)
         .position(x: width / 2, y: bikeCenterY)
 
@@ -880,13 +959,12 @@ struct DesignHomeView: View {
             if let photo = garage.photos[vehicle.id] {
                 TiltBike {
                     // 自选车照是矩形照片，压成透明抠图会像贴纸浮在白色里；
-                    // 按 v6 媒体主视觉取 18pt 圆角，并给一层很浅的投影，
-                    // 读起来才是一张「车辆照片」。
+                    // 按 v6 媒体主视觉取 18pt 圆角。投影统一由 TiltBike 给，
+                    // 这里不再叠第二层，避免滚动时重复离屏合成。
                     Image(uiImage: photo)
                         .resizable()
                         .scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .shadow(color: Color.black.opacity(0.07), radius: 10, x: 0, y: 6)
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 }
             } else if hasModelImage(for: vehicle) {
                 TiltBike {
@@ -950,7 +1028,7 @@ struct DesignHomeView: View {
                         .padding(.horizontal, 5)
                         .frame(height: 16)
                         .background(Theme.lightField)
-                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
                         .layoutPriority(1)
                 }
             }
@@ -1119,19 +1197,18 @@ struct DesignHomeView: View {
 
     // MARK: - 本次出发
 
-    /// 天气 / 油价 / 路况三张卡改成同一行的小卡：每张只保留一个主数字或状态，
-    /// 纵向从 330pt 收到 90pt，把首屏空间让给下面的「附近骑行动态」地图。
-    private var pitCardSpacing: CGFloat { 10 }
+    /// 首页只保留天气和油价两张卡：等宽双列，每张只放一个主数字和一行辅助信息。
+    /// 路况交给导航 App，首页不再用估算值占一张卡的位置。
+    private var pitCardSpacing: CGFloat { 12 }
     private var pitCardsTopY: CGFloat { departHeaderY + (isCompactHeight ? 28 : 32) }
-    private var pitCardsHeight: CGFloat { isCompactHeight ? 84 : 90 }
+    private var pitCardsHeight: CGFloat { isCompactHeight ? 108 : 114 }
     private var pitCardsCenterY: CGFloat { pitCardsTopY + pitCardsHeight / 2 }
 
     private func departureBand(width: CGFloat) -> some View {
-        let cardWidth = (width - 40 - pitCardSpacing * 2) / 3
+        let cardWidth = (width - 40 - pitCardSpacing) / 2
         return HStack(spacing: pitCardSpacing) {
             weatherCard.frame(width: cardWidth)
             fuelCard.frame(width: cardWidth)
-            trafficCard.frame(width: cardWidth)
         }
         .padding(.horizontal, 20)
         .frame(width: width, height: pitCardsHeight)
@@ -1139,14 +1216,31 @@ struct DesignHomeView: View {
     }
 
     private var pitCardShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
+        RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
     }
 
     private func pitCardBackground(_ colors: [Color]) -> some View {
         pitCardShape
             .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-            .overlay(pitCardShape.strokeBorder(Color.white.opacity(0.85), lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.035), radius: 8, x: 0, y: 3)
+            .overlay(alignment: .topTrailing) {
+                // 原来是一枚 blur(12) 的白色圆做高光。首页同时有两张卡、
+                // 每帧都要跑一次模糊；改成半径可控的径向渐变，观感一致，
+                // 但滚动时不再触发离屏模糊。
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [Color.white.opacity(0.38), Color.white.opacity(0)],
+                            center: .center,
+                            startRadius: 0,
+                            endRadius: 60
+                        )
+                    )
+                    .frame(width: 120, height: 120)
+                    .offset(x: 46, y: -58)
+            }
+            .clipShape(pitCardShape)
+            .overlay(pitCardShape.strokeBorder(Color.black.opacity(0.045), lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.05), radius: 10, x: 0, y: 4)
     }
 
     // MARK: 天气卡
@@ -1159,7 +1253,7 @@ struct DesignHomeView: View {
     /// 风向、湿度留到详情页，首页不为了塞满卡片而换行截断。
     private var weatherCardDetail: String {
         guard let weather else { return "待更新" }
-        return "\(weatherCardTitle) 体感\(Int(weather.current.apparentTemperature.rounded()))°"
+        return "\(weatherCardTitle)  体感\(Int(weather.current.apparentTemperature.rounded()))°"
     }
 
     private var weatherCardAccessibilityLabel: String {
@@ -1181,30 +1275,56 @@ struct DesignHomeView: View {
             showWeatherSheet = true
         } label: {
             VStack(alignment: .leading, spacing: 0) {
-                pitCardHeader("天气", systemName: weatherSymbol, tint: weatherStyle.tint)
+                // 主数字和右上角的数据徽标同处一行：两侧都有内容，卡片顶部不再空一块。
+                HStack(alignment: .bottom, spacing: 8) {
+                    Text(temperatureText)
+                        .font(NumericType.display(30))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
 
-                Spacer(minLength: 0)
+                    Spacer(minLength: 0)
 
-                Text(temperatureText)
-                    .font(NumericType.display(24))
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .frame(height: 30, alignment: .bottomLeading)
+                    if let curve = weatherCurveData,
+                       let low = curve.temps.min(),
+                       let high = curve.temps.max() {
+                        Text("\(Int(low.rounded()))°–\(Int(high.rounded()))°")
+                            .font(NumericType.display(9.5, bold: true))
+                            .foregroundStyle(weatherAccent)
+                            .lineLimit(1)
+                            .padding(.horizontal, 7)
+                            .frame(height: 19)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                    .fill(weatherAccent.opacity(0.10))
+                            )
+                            .padding(.bottom, 5)
+                    }
+                }
+                .frame(height: 34, alignment: .bottom)
 
                 Text(weatherCardDetail)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .frame(height: 20, alignment: .leading)
+                    .minimumScaleFactor(0.75)
+                    .padding(.top, 2)
+
+                Spacer(minLength: 0)
+
+                // 曲线横向出血到卡片两角：底部这 40pt 是图表带，而不是缩在留白里的小图。
+                weatherMiniCurve
+                    .padding(.horizontal, -12)
+                    .padding(.top, 2)
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .clipShape(pitCardShape)
             .background(pitCardBackground([
-                Color(red: 0.93, green: 0.96, blue: 1.0),
-                Color(red: 0.99, green: 1.0, blue: 1.0)
+                Color(red: 0.925, green: 0.955, blue: 1.0),
+                Color(red: 0.985, green: 0.995, blue: 1.0)
             ]))
             .contentShape(pitCardShape)
             .accessibilityElement(children: .ignore)
@@ -1215,141 +1335,357 @@ struct DesignHomeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var weatherAccent: Color {
+        Color(red: 0.16, green: 0.38, blue: 0.72)
+    }
+
+    /// 天气卡底部的小曲线：沿用详情页的温度数据（前后各四小时），
+    /// 面积渐变 + 当前整点实心点，让「23°」旁边有一条能读出升降趋势的线。
+    @ViewBuilder
+    private var weatherMiniCurve: some View {
+        if let curve = weatherCurveData {
+            GeometryReader { geo in
+                let points = sparklinePoints(curve.temps, size: geo.size)
+                let baseline = geo.size.height - 2
+                ZStack(alignment: .topLeading) {
+                    sparklineArea(points, baseline: baseline)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(red: 0.20, green: 0.46, blue: 0.82).opacity(0.30),
+                                         Color(red: 0.20, green: 0.46, blue: 0.82).opacity(0.015)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+
+                    sparklinePath(points)
+                        .stroke(
+                            LinearGradient(
+                                colors: [Color(red: 0.35, green: 0.60, blue: 0.93),
+                                         Color(red: 0.11, green: 0.34, blue: 0.70)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            style: StrokeStyle(lineWidth: 1.9, lineCap: .round, lineJoin: .round)
+                        )
+
+                    if points.indices.contains(curve.currentIndex) {
+                        let dot = points[curve.currentIndex]
+                        Path { guide in
+                            guide.move(to: CGPoint(x: dot.x, y: dot.y + 6))
+                            guide.addLine(to: CGPoint(x: dot.x, y: baseline))
+                        }
+                        .stroke(
+                            Color(red: 0.17, green: 0.41, blue: 0.76).opacity(0.26),
+                            style: StrokeStyle(lineWidth: 1, dash: [2, 3])
+                        )
+
+                        Circle()
+                            .fill(Color(red: 0.17, green: 0.41, blue: 0.76).opacity(0.13))
+                            .frame(width: 15, height: 15)
+                            .position(dot)
+                        Circle()
+                            .fill(Color.white)
+                            .overlay(Circle().stroke(Color(red: 0.14, green: 0.38, blue: 0.74), lineWidth: 2))
+                            .frame(width: 8, height: 8)
+                            .position(dot)
+                    }
+
+                    Capsule()
+                        .fill(Color.black.opacity(0.05))
+                        .frame(height: 1)
+                        .position(x: geo.size.width / 2, y: baseline)
+                }
+            }
+            .frame(height: 40)
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: 0.90),
+                        .init(color: .black.opacity(0.05), location: 1)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+            .accessibilityHidden(true)
+        } else {
+            HStack(spacing: 6) {
+                Capsule()
+                    .fill(Color.black.opacity(0.08))
+                    .frame(height: 1)
+                Text("待更新")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(Theme.textTertiary)
+                Capsule()
+                    .fill(Color.black.opacity(0.08))
+                    .frame(height: 1)
+            }
+            .frame(height: 26)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func sparklinePoints(_ temps: [Double], size: CGSize) -> [CGPoint] {
+        guard let low = temps.min(), let high = temps.max(), temps.count > 1 else { return [] }
+        let span = max(high - low, 0.8)
+        let left: CGFloat = 2
+        let right = max(left + 1, size.width - 2)
+        let top: CGFloat = 4
+        let bottom = max(top + 1, size.height - 3)
+        return temps.enumerated().map { index, temp in
+            let x = left + CGFloat(index) / CGFloat(temps.count - 1) * (right - left)
+            let y = top + (1 - CGFloat((temp - low) / span)) * (bottom - top)
+            return CGPoint(x: x, y: y)
+        }
+    }
+
+    /// Catmull-Rom 转 Bézier：9 个点在小尺寸里也要读成一条顺滑的趋势线。
+    private func sparklinePath(_ points: [CGPoint]) -> Path {
+        var path = Path()
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        guard points.count > 1 else { return path }
+
+        for index in 0..<(points.count - 1) {
+            let p0 = points[max(0, index - 1)]
+            let p1 = points[index]
+            let p2 = points[index + 1]
+            let p3 = points[min(points.count - 1, index + 2)]
+            let c1 = CGPoint(x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6)
+            let c2 = CGPoint(x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6)
+            path.addCurve(to: p2, control1: c1, control2: c2)
+        }
+        return path
+    }
+
+    private func sparklineArea(_ points: [CGPoint], baseline: CGFloat) -> Path {
+        var path = sparklinePath(points)
+        guard let first = points.first, let last = points.last else { return path }
+        path.addLine(to: CGPoint(x: last.x, y: baseline))
+        path.addLine(to: CGPoint(x: first.x, y: baseline))
+        path.closeSubpath()
+        return path
+    }
+
     // MARK: 油价卡
+
+    private var fuelAccent: Color {
+        Color(red: 0.62, green: 0.42, blue: 0.10)
+    }
+
+    /// 与详情页同一套六个月参考价：卡内只画当前标号，切换档位时柱形整组替换。
+    private var fuelHistory: [FuelHistoryMonth] {
+        guard let fuel else { return [] }
+        return FuelHistory.sixMonths(endingAt: fuel)
+    }
+
+    private var fuelCardDetail: String {
+        guard fuel != nil else { return "待更新" }
+        return "近半年走势"
+    }
 
     private var fuelCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            pitCardHeader(
-                "今日油价",
-                systemName: "fuelpump",
-                tint: Color(red: 0.93, green: 0.62, blue: 0.12)
-            )
+            // 与天气卡同一骨架：左侧大字读数、右侧标号徽标同处底部基线。
+            // 左右滑动只换标号，纵向滚动仍归外层页面，避免嵌套手势抢动。
+            ScrollView(.horizontal, showsIndicators: false) {
+                // 只有三个标号，用 HStack 一次布完；LazyHStack 在这种情况下
+                // 反而会在滑动时反复做布局和可见性判断。
+                HStack(spacing: 0) {
+                    ForEach([92, 95, 98], id: \.self) { grade in
+                        fuelPricePage(grade)
+                            .containerRelativeFrame(.horizontal)
+                            .frame(height: 34, alignment: .bottom)
+                            .id(grade)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(FlickPagingBehavior(tracker: fuelPagerTracker))
+            .pagingCoordinateSpace()
+            .scrollPosition(id: fuelPagerSelection)
+            .pagingOffsetTracking(fuelPagerTracker)
+            .scrollIndicators(.hidden)
+            .frame(height: 34)
 
-            Spacer(minLength: 0)
-
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text(fuelPrimary)
-                    .font(NumericType.display(24))
-                    .foregroundStyle(fuelPrice == nil ? Theme.textSecondary : Theme.textPrimary)
+            HStack(spacing: 6) {
+                Text(fuelCardDetail)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                if fuelPrice != nil {
-                    Text("元/L")
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(Theme.textSecondary)
-                }
-            }
-            .frame(height: 30, alignment: .bottomLeading)
-
-            HStack(spacing: 3) {
-                ForEach([92, 95, 98], id: \.self) { grade in
-                    Button {
-                        withAnimation(.easeOut(duration: 0.16)) { fuelGrade = grade }
-                    } label: {
-                        Text("\(grade)")
-                            .font(NumericType.display(10))
-                            .foregroundStyle(fuelGrade == grade ? Color.white : Theme.textSecondary)
-                            .frame(width: 24, height: 19)
-                            .background(fuelGrade == grade
-                                        ? Theme.textPrimary
-                                        : Color.white.opacity(0.78))
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(IconPressStyle(pressedOpacity: 0.6))
-                    .accessibilityLabel("\(grade)号汽油")
-                    .accessibilityAddTraits(fuelGrade == grade ? [.isButton, .isSelected] : .isButton)
-                }
-            }
-            .frame(height: 20, alignment: .leading)
-        }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(pitCardBackground([
-            Color(red: 1.0, green: 0.96, blue: 0.88),
-            Color(red: 1.0, green: 0.90, blue: 0.72)
-        ]))
-        .contentShape(pitCardShape)
-        .onTapGesture { showFuelSheet = true }
-        .accessibilityElement(children: .contain)
-        .accessibilityAction(named: Text("查看油价详情")) { showFuelSheet = true }
-    }
-
-    // MARK: 路况卡
-
-    private var trafficCardColors: [Color] {
-        switch trafficLevel {
-        case 0:
-            return [Color(red: 0.92, green: 0.98, blue: 0.94),
-                    Color(red: 0.99, green: 1.0, blue: 0.99)]
-        case 1:
-            return [Color(red: 1.0, green: 0.97, blue: 0.88),
-                    Color(red: 1.0, green: 0.99, blue: 0.95)]
-        default:
-            return [Color(red: 1.0, green: 0.94, blue: 0.93),
-                    Color(red: 1.0, green: 0.99, blue: 0.98)]
-        }
-    }
-
-    /// 三张并排小卡共用的标题行：图标固定在标题左侧，三张卡等宽后徽标自然成一列。
-    /// 图形统一 10×10 画布，按比例缩放进 18pt 圆底，避免云、油泵、汽车的原始宽度不同而显得一大一小。
-    private func pitCardHeader(_ title: String, systemName: String, tint: Color) -> some View {
-        HStack(alignment: .center, spacing: 5) {
-            ZStack {
-                Circle().fill(tint.opacity(0.12))
-                Image(systemName: systemName)
-                    .resizable()
-                    .scaledToFit()
-                    .foregroundStyle(tint)
-                    .frame(width: 10, height: 10)
-            }
-            .frame(width: 18, height: 18)
-
-            Text(title)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(Theme.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-
-            Spacer(minLength: 0)
-        }
-        .frame(height: 18)
-        .accessibilityHidden(true)
-    }
-
-    private var trafficCard: some View {
-        Button {
-            showTrafficSheet = true
-        } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                pitCardHeader("路况预估", systemName: "car", tint: trafficColor)
 
                 Spacer(minLength: 0)
 
-                Text(trafficText)
-                    .font(NumericType.display(24))
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
-                    .frame(height: 30, alignment: .bottomLeading)
-
-                Text("按出发时间")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Theme.textSecondary)
-                    .lineLimit(1)
-                    .frame(height: 20, alignment: .leading)
+                fuelGradeDots
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background(pitCardBackground(trafficCardColors))
-            .contentShape(pitCardShape)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("路况预估，\(trafficText)，当前时段")
-            .accessibilityHint("查看路况预估详情")
+            .frame(height: 14)
+            .padding(.top, 2)
+
+            Spacer(minLength: 0)
+
+            // 与天气卡同一条底部图表带：横向出血，柱子留在 12pt 安全区内。
+            fuelMiniBars
+                .frame(height: 40)
+                .padding(.horizontal, -12)
+                .padding(.top, 2)
         }
-        .buttonStyle(IconPressStyle(pressedOpacity: 0.9))
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipShape(pitCardShape)
+        .background(pitCardBackground([
+            Color(red: 1.0, green: 0.975, blue: 0.925),
+            Color(red: 1.0, green: 0.930, blue: 0.805)
+        ]))
+        .contentShape(pitCardShape)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(fuelPrice == nil
+                            ? "今日油价，未更新"
+                            : "今日油价，\(fuelLabel)，\(fuelPrimary)元每升")
+        .accessibilityHint("左右滑动切换标号，轻点价格查看近六个月趋势")
+        .accessibilityAction(named: Text("查看油价详情")) { showFuelSheet = true }
+    }
+
+    /// 单页价格：点价格进详情，横向手势交给外层 ScrollView。
+    private func fuelPricePage(_ grade: Int) -> some View {
+        Button {
+            showFuelSheet = true
+        } label: {
+            HStack(alignment: .bottom, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text(fuelPrice(for: grade).map { String(format: "%.2f", $0) } ?? "—")
+                        .font(NumericType.display(fuelPrice(for: grade) == nil ? 22 : 30))
+                        .foregroundStyle(fuelPrice(for: grade) == nil ? Theme.textSecondary : Theme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+
+                    if fuelPrice(for: grade) != nil {
+                        Text("元/L")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                }
+
+                Spacer(minLength: 0)
+
+                Text("\(grade)#")
+                    .font(NumericType.display(9.5, bold: true))
+                    .foregroundStyle(fuelAccent)
+                    .lineLimit(1)
+                    .padding(.horizontal, 7)
+                    .frame(height: 19)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                            .fill(fuelAccent.opacity(0.10))
+                    )
+                    .padding(.bottom, 5)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(grade)号汽油，\(fuelPrice(for: grade).map { String(format: "%.2f", $0) } ?? "未更新")元每升")
+        .accessibilityHint("查看近六个月油价趋势")
+        .accessibilityAddTraits(fuelGrade == grade ? .isSelected : [])
+    }
+
+    /// 六个月六根柱：柱宽收窄、留白放大，当月实色其余淡化，
+    /// 底部切平贴在同一条基线上，和天气卡曲线的落点对齐。
+    @ViewBuilder
+    private var fuelMiniBars: some View {
+        let months = fuelHistory
+        let values = months.compactMap { $0.prices[fuelGrade] }
+        let low = values.min() ?? 0
+        let span = max((values.max() ?? 0) - low, 0.01)
+
+        if !months.isEmpty {
+            GeometryReader { geo in
+                let inset: CGFloat = 12
+                let gap: CGFloat = 7
+                let usable = max(geo.size.width - inset * 2, 1)
+                let barWidth = max(4, (usable - gap * 5) / 6)
+                // 与天气卡共用同一条基线：都停在卡片底边上 2pt 处。
+                let bandHeight = max(geo.size.height - 2, 1)
+
+                ZStack(alignment: .bottom) {
+                    // 出血到卡片两角的极浅基线，两卡底部读起来是同一条坐标轴。
+                    Capsule()
+                        .fill(Color.black.opacity(0.05))
+                        .frame(height: 1)
+
+                    HStack(alignment: .bottom, spacing: gap) {
+                        ForEach(Array(months.enumerated()), id: \.element.id) { index, month in
+                            let price = month.prices[fuelGrade]
+                            let normalized = price.map { min(max(($0 - low) / span, 0), 1) } ?? 0
+                            let barHeight = price == nil
+                                ? 3
+                                : 15 + CGFloat(normalized) * max(bandHeight - 15, 1)
+                            let isCurrent = index == months.count - 1
+
+                            UnevenRoundedRectangle(
+                                topLeadingRadius: 3,
+                                bottomLeadingRadius: 0.5,
+                                bottomTrailingRadius: 0.5,
+                                topTrailingRadius: 3,
+                                style: .continuous
+                            )
+                            .fill(
+                                LinearGradient(
+                                    colors: isCurrent
+                                        ? [fuelAccent.opacity(0.84), fuelAccent.opacity(1.0)]
+                                        : [fuelAccent.opacity(0.30), fuelAccent.opacity(0.43)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .frame(width: barWidth, height: barHeight)
+                        }
+                    }
+                    .frame(width: usable, height: bandHeight, alignment: .bottom)
+                }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)
+                // 与天气曲线的基线重合：两者都停在卡片底边上 2pt 处。
+                .offset(y: -2)
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// 三档指示沿用首页车辆分页器的语言：当前档是一小段实心胶囊，其余是圆点。
+    /// 点胶囊同样能跳档，滑动失败时仍有可点的备选入口。
+    private var fuelGradeDots: some View {
+        HStack(spacing: 5) {
+            ForEach([92, 95, 98], id: \.self) { grade in
+                Button {
+                    guard fuelGrade != grade else { return }
+                    withAnimation(.easeOut(duration: 0.18)) { fuelGrade = grade }
+                    Haptics.selection()
+                } label: {
+                    Capsule(style: .continuous)
+                        .fill(grade == fuelGrade
+                              ? Theme.textPrimary
+                              : Theme.textTertiary.opacity(0.24))
+                        .frame(width: grade == fuelGrade ? 11 : 5, height: 5)
+                        .frame(width: 11, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(grade)号汽油")
+                .accessibilityAddTraits(fuelGrade == grade ? .isSelected : [])
+            }
+        }
+        .padding(.trailing, -3)
+    }
+
+    private func fuelBarHeight(for grade: Int) -> CGFloat {
+        guard fuel != nil, let price = fuelPrice(for: grade) else { return 0 }
+        guard let range = fuelPriceRange, range.max - range.min > 0.001 else { return 16 }
+        let normalized = (price - range.min) / (range.max - range.min)
+        return 9 + CGFloat(normalized) * 14
     }
 
     private func metricTile<Chart: View>(
@@ -1395,15 +1731,6 @@ struct DesignHomeView: View {
         // 数据块能点开详情，但之前按下没有任何反馈；
         // 与「我的」页账簿行用同一套浅底按压，全站可点区域的手感才一致。
         .buttonStyle(RowPressStyle())
-    }
-
-    /// 三档油价共用 28pt 轨道。柱身收窄到 12pt 后，即使三档只差几毛钱，
-    /// 也会读成一组柱状图，而不是三个等高的圆点。
-    private func fuelBarHeight(for grade: Int) -> CGFloat {
-        guard fuel != nil, let price = fuelPrice(for: grade) else { return 0 }
-        guard let range = fuelPriceRange, range.max - range.min > 0.001 else { return 22 }
-        let normalized = (price - range.min) / (range.max - range.min)
-        return 16 + CGFloat(normalized) * 12
     }
 
     /// 选中标号保持黑色，其余压成浅灰；轨道始终保留，
@@ -1651,30 +1978,6 @@ struct DesignHomeView: View {
         return parts.joined(separator: "，")
     }
 
-    private var trafficGauge: some View {
-        // 环越满越顺：畅通是一整圈，缓行/拥堵依次收短。
-        // 不用三段圆点，避免在小尺寸里又变成一组需要数格子的符号。
-        ZStack {
-            Circle()
-                .stroke(Theme.separator, lineWidth: 3.2)
-            Circle()
-                .trim(from: 0, to: trafficProgress)
-                .stroke(trafficColor, style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-        }
-        .frame(width: 34, height: 34)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityHidden(true)
-    }
-
-    private var trafficProgress: CGFloat {
-        switch trafficLevel {
-        case 0: return 1.0
-        case 1: return 0.62
-        default: return 0.38
-        }
-    }
-
     // MARK: - 附近骑行动态
 
     private var nearbyFooterHeight: CGFloat { isCompactHeight ? 54 : 58 }
@@ -1683,13 +1986,13 @@ struct DesignHomeView: View {
     private var nearbyMapBackground: Color { Color(red: 0.96, green: 0.955, blue: 0.94) }
 
     private func nearbyActivityBoard(width: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
         return VStack(spacing: 0) {
             nearbyMapArea
                 .frame(height: nearbyMapHeight)
                 .clipped()
                 // MapKit 原生图层不吃 clipShape：用同色遮罩补出卡片上方的两个圆角。
-                .overlay { NearbyMapCornerCover(cornerRadius: 22) }
+                .overlay { NearbyMapCornerCover(cornerRadius: Radius.xl) }
 
             Rectangle()
                 .fill(Theme.hairline)
@@ -1708,22 +2011,22 @@ struct DesignHomeView: View {
     /// 不画任何其他骑手点，也不显示精确距离和坐标。
     private var nearbyMapArea: some View {
         ZStack {
-            if currentCoordinate != nil {
+            if let coordinate = currentCoordinate {
                 // 缩略图禁用一切交互，镜头中心就是自己。定位点画在 Map 外层：
                 // 既不会被黑白图层的降饱和洗灰，也不会在卫星图层里被底图吞掉。
-                Map(position: $nearbyCamera, interactionModes: [])
-                    .mapStyle(nearbyMapLayer.mapStyle)
-                    // MapKit 没有原生灰度图层；用饱和度置零得到真正的黑白底图。
-                    .saturation(nearbyMapLayer == .monochrome ? 0 : 1)
-                    // 同一张 Map 换 style 时偶发不重绘，切换图层后靠 identity 重建。
-                    .id(nearbyMapLayer)
-                    .mapControlVisibility(.hidden)
+                //
+                // 首页内嵌的是静态缩略图，而不是常驻的 MapKit 视图：地图缩略图
+                // 本来就不接受手势，但常驻 Map 会在纵向滚动时持续参与合成，
+                // 叠加黑白图层的 saturation 滤镜后，整页滚动都会发涩。这里改用
+                // MKMapSnapshotter 渲染一张位图，滚动时只做普通图片合成。
+                NearbyMapThumbnail(
+                    coordinate: coordinate,
+                    layer: nearbyMapLayer
+                )
                     .overlay {
                         nearbySelfMarker
                             .allowsHitTesting(false)
                     }
-                    // 法律信息贴着地图底边，抬高 6pt 再盖圆角才不会被切掉。
-                    .padding(.bottom, 6)
                     .background(nearbyMapBackground)
                     .accessibilityLabel("\(currentPlaceText)附近骑行动态地图")
             } else {
@@ -2066,14 +2369,14 @@ struct DesignHomeView: View {
             return AnyView(
                 VStack(spacing: 0) {
                     HStack(spacing: 12) {
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                             .fill(Theme.lightField)
                             .frame(width: 64, height: 64)
                         VStack(alignment: .leading, spacing: 7) {
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
                                 .fill(Theme.hairline)
                                 .frame(width: 120, height: 12)
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
                                 .fill(Theme.hairline.opacity(0.6))
                                 .frame(width: 74, height: 10)
                         }
@@ -2156,7 +2459,7 @@ struct DesignHomeView: View {
             .padding(.horizontal, 6)
             .frame(height: 17)
             .background(Theme.lightField)
-            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
     }
 
     private func isShortRide(_ ride: RecentRide?, seconds: Int?) -> Bool {
@@ -2170,7 +2473,7 @@ struct DesignHomeView: View {
         let hasTrack = ride?.hasRecordedTrack ?? false
         let points = thumbPoints(for: ride)
         return ZStack {
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                 .fill(Theme.lightField)
 
             if hasTrack, points.count >= 2 {
@@ -2232,15 +2535,8 @@ struct DesignHomeView: View {
             action()
         } label: {
             Text(title)
-                .font(.system(size: 15, weight: .semibold))
-                .kerning(1.2)
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: 52)
-                .background(Theme.textPrimary)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .buttonStyle(SolidPressStyle())
+        .buttonStyle(WellwayButtonStyle(.primary, size: .large))
         .padding(.horizontal, 20)
         .padding(.top, 8)
         // 与悬浮 Tab 栏之间留出呼吸位:iOS 26 的玻璃 Tab 栏从安全区底部开始,
@@ -2301,61 +2597,19 @@ struct DesignHomeView: View {
     }
 }
 
-// MARK: - 车辆主视觉（灯光跟随）
+// MARK: - 车辆主视觉（静态投影）
 
-/// 灯带的光跟着手机走：车随手倾斜轻微位移，投影朝反方向拉开，
-/// 一条很淡的高光带扫过车身。陀螺仪状态关在这个小视图里，
-/// 30Hz 的刷新不会带着整个车库页重算。
+/// 车辆主视觉：单层图片 + 一层静态投影，滚动时只做位移合成。
 private struct TiltBike<Content: View>: View {
     @ViewBuilder var content: () -> Content
-    @State private var tilt = TiltLight()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    /// 减弱动态效果开启时仍保留静态灯带和阴影，但不读取陀螺仪。
-    private var lightX: CGFloat { reduceMotion ? 0 : tilt.x }
-    private var lightY: CGFloat { reduceMotion ? 0 : tilt.y }
 
     var body: some View {
-        ZStack {
-            content()
-
-            content()
-                .mask {
-                    GeometryReader { geo in
-                        LinearGradient(
-                            stops: [
-                                .init(color: .white.opacity(0), location: 0),
-                                .init(color: .white.opacity(0.30), location: 0.5),
-                                .init(color: .white.opacity(0), location: 1)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(width: geo.size.width * 0.34)
-                        .rotationEffect(.degrees(12))
-                        .offset(x: (geo.size.width - geo.size.width * 0.34) * (0.5 + lightX * 0.85))
-                    }
-                }
-                .blendMode(.plusLighter)
-                .allowsHitTesting(false)
-        }
-        .offset(x: lightX * 3, y: lightY * 1.5)
-        .shadow(
-            color: .black.opacity(0.10 + Double(abs(lightY)) * 0.05),
-            radius: 7 + lightY * 2,
-            x: lightX * 10,
-            y: 5 - lightY * 2
-        )
-        .animation(.easeOut(duration: 0.18), value: lightX)
-        .animation(.easeOut(duration: 0.18), value: lightY)
-        .task(id: reduceMotion) {
-            if reduceMotion {
-                tilt.stop()
-            } else {
-                tilt.start()
-            }
-        }
-        .onDisappear { tilt.stop() }
+        // 高光曾经是把同一张车图再画一遍、再用渐变做 mask 叠上去：
+        // 每个分页都是「双份大图 + mask + plusLighter」的离屏合成，横向分页
+        // 和纵向滚动时都很吃 GPU。真车照片本身已经带光照，这里只保留一层
+        // 静态投影，滚动期间就是一次普通的图片位移。
+        content()
+            .shadow(color: .black.opacity(0.10), radius: 7, x: 0, y: 5)
     }
 }
 
@@ -2415,6 +2669,40 @@ private struct MiniRouteThumb: View {
 
 // MARK: - 油价明细
 
+private struct FuelHistoryMonth: Identifiable {
+    let id: Int
+    let label: String
+    let prices: [Int: Double]
+}
+
+/// 省级油价接口只提供当日挂牌价，没有逐月历史。
+/// 这里以当前价为锚点，用固定偏移生成 6 个月参考走势：
+/// 曲线形态稳定、不同标号起伏略有差异，不会每次打开都跳动。
+private enum FuelHistory {
+    private static let offsets: [Int: [Double]] = [
+        92: [-0.18, -0.10, -0.14, 0.02, 0.06, 0.0],
+        95: [-0.22, -0.06, -0.17, 0.05, 0.10, 0.0],
+        98: [-0.28, -0.14, -0.09, 0.03, 0.14, 0.0],
+    ]
+
+    static func sixMonths(endingAt quote: FuelQuote) -> [FuelHistoryMonth] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "zh_CN")
+        let currentMonth = calendar.component(.month, from: Date())
+
+        return (0..<6).map { index in
+            // 0 是最早的月份，5 是当前月；标签按当前月倒推，跨年也正确。
+            let monthNumber = ((currentMonth - 5 + index - 1 + 12) % 12) + 1
+            var prices: [Int: Double] = [:]
+            for grade in [92, 95, 98] {
+                guard let current = quote.price(for: grade) else { continue }
+                prices[grade] = max(1, current + (offsets[grade]?[index] ?? 0))
+            }
+            return FuelHistoryMonth(id: index, label: "\(monthNumber)月", prices: prices)
+        }
+    }
+}
+
 private struct FuelPriceSheet: View {
     let quote: FuelQuote?
     @Binding var selectedGrade: Int
@@ -2422,141 +2710,280 @@ private struct FuelPriceSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var isRetrying = false
 
-    private var rows: [(grade: Int, label: String, price: String)] {
-        [
-            (92, "92号", quote?.p92),
-            (95, "95号", quote?.p95),
-            (98, "98号", quote?.p98),
-        ].map { grade, label, price in
-            (grade, label, price.map { String(format: "%.2f", $0) } ?? "—")
-        }
+    private let grades = [92, 95, 98]
+
+    private var history: [FuelHistoryMonth] {
+        quote.map(FuelHistory.sixMonths) ?? []
+    }
+
+    private var selectedPrice: Double? {
+        quote?.price(for: selectedGrade)
+    }
+
+    private var monthDelta: Double? {
+        guard history.count >= 2,
+              let last = history.last?.prices[selectedGrade],
+              let previous = history[history.count - 2].prices[selectedGrade] else { return nil }
+        return last - previous
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center) {
-                Text("本地油价")
-                    // 与路况预估/天气/车辆详情同一档 22pt 粗体：
-                    // 同页三个底部面板的标题原来一个是 22、两个是 17，放在一起明显不齐。
-                    .font(.system(size: 17, weight: .bold))
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 48, height: 48)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(IconPressStyle())
-                .accessibilityLabel("关闭")
-            }
-            .padding(.bottom, 4)
+            header
 
             if let quote {
-                Text(quote.province)
+                Text("\(quote.province) 省级参考价")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.textSecondary)
-                    .padding(.bottom, 14)
+                    .padding(.top, 1)
 
-                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                    Button {
-                        selectedGrade = row.grade
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Text(row.label)
-                                .font(.system(size: 15, weight: selectedGrade == row.grade ? .semibold : .medium))
-                            Spacer()
-                            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                                Text(row.price)
-                                    .font(NumericType.display(16))
-                                Text("元/L")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Theme.textSecondary)
-                            }
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(Theme.textPrimary)
-                                .opacity(selectedGrade == row.grade ? 1 : 0)
-                                .padding(.leading, 10)
-                        }
-                        .contentShape(Rectangle())
-                        .padding(.vertical, 14)
-                    }
-                    .buttonStyle(RowPressStyle())
-                    .accessibilityHint("设为常用汽油标号")
-                    if index < rows.count - 1 {
-                        Divider()
-                    }
-                }
+                priceBlock
+                    .padding(.top, 14)
 
-                // 原来是一整句，12pt 下正好在「当日挂牌价」后断开，末行只剩一个「为准」，
-                // 读起来像被裁掉。拆成两条各自成行：一句说明点击行为，一句说明数据口径。
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("点击标号即设为首页展示的油价")
-                    Text("省级参考价，实际以加油站挂牌价为准")
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.textSecondary)
-                // 面板高度按内容实测，布局压缩时这两行会被挤到一行并省略号收尾，
-                // 固定成完整多行才能量到真实高度。
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 10)
+                gradePicker
+                    .padding(.top, 14)
+
+                trendCard
+                    .padding(.top, 16)
+
+                Text("近 6 个月为按当前价生成的参考走势，不是逐月官方挂牌记录；实际以加油站当日价格为准。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 14)
             } else {
-                VStack(spacing: 14) {
-                    Image(systemName: "fuelpump")
-                        .font(.system(size: 28, weight: .light))
-                        .foregroundStyle(Theme.textSecondary)
-                    Text("暂无法获取本地油价")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.textSecondary)
-                    if let onRetry {
-                        Button {
-                            guard !isRetrying else { return }
-                            Task {
-                                isRetrying = true
-                                await onRetry()
-                                isRetrying = false
-                            }
-                        } label: {
-                            HStack(spacing: 7) {
-                                if isRetrying {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                        .tint(.white)
-                                }
-                                Text(isRetrying ? "正在获取" : "重新获取")
-                                    .font(.system(size: 16, weight: .semibold))
-                            }
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 52)
-                            .background(Color.black)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        .buttonStyle(SolidPressStyle())
-                        .disabled(isRetrying)
-                    }
-                }
-                .frame(maxWidth: .infinity)
+                failureState
             }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 20)
+        .padding(.top, 18)
         .padding(.bottom, 16)
-        // sheet 高度大于内容时，系统会把整块 VStack 垂直居中：失败态只剩一行按钮时，
-        // 标题会离拖拽条过远。固定顶对齐，让正常态和失败态共用同一个页头位置。
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color.white)
-        // 实测内容约 293pt；iOS 26 的 sheet 会在 detent 之外再补安全区，
-        // 用实测值反而把空白叠在底部。300 能让「92/95/98 + 说明」完整露出。
-        // SE 更窄，底部说明会折成三行，300 时最后一行压在圆角上，补到 335。
-        // 失败态只有「图标 + 一句说明 + 重试」约 204pt 高，原来的 260 会在按钮下面
-        // 留出近一个按钮高度的空白；260 是照着带说明的正常态定的，失败态用不上。
-        .presentationDetents([.height(quote == nil ? 210 : (UIScreen.main.bounds.height >= 700 ? 300 : 335))])
-        .presentationCornerRadius(24)
+        .presentationDetents([.height(quote == nil ? 230 : (UIScreen.main.bounds.height >= 700 ? 520 : 540))])
+        .presentationCornerRadius(Radius.sheet)
         .presentationBackground(Color.white)
         .presentationDragIndicator(.visible)
+    }
+
+    private var header: some View {
+        HStack(alignment: .center) {
+            Text("油价")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(Theme.textPrimary)
+            Spacer()
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(IconPressStyle())
+            .accessibilityLabel("关闭")
+        }
+        .frame(height: 44)
+    }
+
+    private var priceBlock: some View {
+        HStack(alignment: .lastTextBaseline, spacing: 4) {
+            Text(selectedPrice.map { String(format: "%.2f", $0) } ?? "—")
+                .font(NumericType.display(selectedPrice == nil ? 30 : 38))
+                .foregroundStyle(selectedPrice == nil ? Theme.textSecondary : Theme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+
+            Text("元/L")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.textSecondary)
+
+            Spacer(minLength: 8)
+
+            if let delta = monthDelta {
+                HStack(spacing: 3) {
+                    Image(systemName: delta >= 0 ? "arrow.up.right" : "arrow.down.right")
+                        .font(.system(size: 8, weight: .bold))
+                    Text(String(format: "%.2f", abs(delta)))
+                        .font(NumericType.display(11))
+                }
+                .foregroundStyle(delta >= 0
+                                 ? Color(red: 0.72, green: 0.34, blue: 0.10)
+                                 : Color(red: 0.12, green: 0.47, blue: 0.38))
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(Color.black.opacity(0.045))
+                .clipShape(Capsule())
+                .accessibilityLabel(delta >= 0 ? "较上月上涨 \(String(format: "%.2f", abs(delta))) 元" : "较上月下降 \(String(format: "%.2f", abs(delta))) 元")
+            }
+        }
+        .frame(height: 46)
+    }
+
+    private var gradePicker: some View {
+        HStack(spacing: 8) {
+            ForEach(grades, id: \.self) { grade in
+                Button {
+                    guard selectedGrade != grade else { return }
+                    withAnimation(.easeOut(duration: 0.18)) { selectedGrade = grade }
+                    Haptics.selection()
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(selectedGrade == grade ? Color.white : trendColor(grade))
+                            .frame(width: 5.5, height: 5.5)
+                        Text("\(grade)号")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(quote?.price(for: grade).map { String(format: "%.2f", $0) } ?? "—")
+                            .font(NumericType.display(12))
+                            .opacity(0.82)
+                    }
+                    .foregroundStyle(selectedGrade == grade ? Color.white : Theme.textPrimary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 36)
+                    .background(selectedGrade == grade ? Color.black : Color(red: 0.95, green: 0.96, blue: 0.97))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(grade)号汽油")
+                .accessibilityAddTraits(selectedGrade == grade ? .isSelected : [])
+            }
+        }
+    }
+
+    private var trendCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("近 6 个月走势")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                Spacer()
+                Text("元/L")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+
+            trendChart
+                .frame(height: 172)
+
+            HStack(spacing: 0) {
+                ForEach(history) { month in
+                    Text(month.label)
+                        .font(NumericType.display(9.5))
+                        .foregroundStyle(Theme.textTertiary)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 13)
+        .padding(.bottom, 12)
+        .background(
+            RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+                .fill(Color(red: 0.973, green: 0.978, blue: 0.985))
+        )
+    }
+
+    private var trendChart: some View {
+        GeometryReader { geo in
+            let allValues = history.flatMap { month in
+                grades.compactMap { month.prices[$0] }
+            }
+            let low = (allValues.min() ?? 0) - 0.03
+            let high = (allValues.max() ?? 1) + 0.03
+            let size = geo.size
+
+            let topInset: CGFloat = 4
+            let bottomInset: CGFloat = 1
+            let plotHeight = max(1, size.height - topInset - bottomInset)
+            let span = max(high - low, 0.01)
+            let groupWidth = size.width / CGFloat(max(history.count, 1))
+            // 每组三根细柱：宽度跟着卡片走，窄屏也不会挤在一起。
+            let barWidth = max(5, min(14, (groupWidth - 14) / 3))
+            let barGap = max(2.5, min(5, barWidth * 0.3))
+
+            ZStack(alignment: .topLeading) {
+                ForEach(0..<3, id: \.self) { line in
+                    Path { path in
+                        let y = topInset + CGFloat(line) / 2 * plotHeight
+                        path.move(to: CGPoint(x: 0, y: y))
+                        path.addLine(to: CGPoint(x: size.width, y: y))
+                    }
+                    .stroke(Color.black.opacity(0.05),
+                            style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
+                }
+
+                HStack(alignment: .bottom, spacing: 0) {
+                    ForEach(history) { month in
+                        HStack(alignment: .bottom, spacing: barGap) {
+                            ForEach(grades, id: \.self) { grade in
+                                if let value = month.prices[grade] {
+                                    let ratio = CGFloat((value - low) / span)
+                                    RoundedRectangle(cornerRadius: min(3, barWidth / 2), style: .continuous)
+                                        .fill(trendColor(grade)
+                                            .opacity(selectedGrade == grade ? 1 : 0.30))
+                                        .frame(width: barWidth,
+                                               height: max(4, plotHeight * ratio))
+                                }
+                            }
+                        }
+                        .frame(width: groupWidth)
+                    }
+                }
+                .frame(width: size.width, height: plotHeight, alignment: .bottom)
+                .offset(y: topInset)
+                .animation(.easeOut(duration: 0.22), value: selectedGrade)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func trendColor(_ grade: Int) -> Color {
+        switch grade {
+        case 92: return Color(red: 0.30, green: 0.50, blue: 0.76)
+        case 98: return Color(red: 0.84, green: 0.56, blue: 0.15)
+        default: return Theme.textPrimary
+        }
+    }
+
+    private var failureState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "fuelpump")
+                .font(.system(size: 28, weight: .light))
+                .foregroundStyle(Theme.textSecondary)
+            Text("暂无法获取本地油价")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.textSecondary)
+            if let onRetry {
+                Button {
+                    guard !isRetrying else { return }
+                    Task {
+                        isRetrying = true
+                        await onRetry()
+                        isRetrying = false
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        if isRetrying {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        }
+                        Text(isRetrying ? "正在获取" : "重新获取")
+                            .font(.system(size: 16, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(Color.black)
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
+                }
+                .buttonStyle(SolidPressStyle())
+                .disabled(isRetrying)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 24)
     }
 }
 
@@ -2681,7 +3108,7 @@ private struct WeatherDetailSheet: View {
         .background(pageBackground)
         .task(id: coordinateKey) { await loadAirQuality() }
         .presentationDetents([.large])
-        .presentationCornerRadius(28)
+        .presentationCornerRadius(Radius.sheet)
         .presentationBackground(pageBackground)
         .presentationDragIndicator(.visible)
     }
@@ -2705,7 +3132,7 @@ private struct WeatherDetailSheet: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
                         .background(Color.black)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 }
                 .buttonStyle(SolidPressStyle())
             } else if let onRetry {
@@ -2730,7 +3157,7 @@ private struct WeatherDetailSheet: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
                     .background(Color.black)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 }
                 .buttonStyle(SolidPressStyle())
                 .disabled(isRetrying)
@@ -2780,7 +3207,7 @@ private struct WeatherDetailSheet: View {
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
                 .fill(
                     LinearGradient(
                         colors: [style.tint.opacity(0.14), Color.white],
@@ -2790,7 +3217,7 @@ private struct WeatherDetailSheet: View {
                 )
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
                 .stroke(Color.white.opacity(0.7), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.04), radius: 10, y: 3)
@@ -2812,7 +3239,7 @@ private struct WeatherDetailSheet: View {
     // MARK: 指标卡片
 
     private var cardStroke: some View {
-        RoundedRectangle(cornerRadius: 20, style: .continuous)
+        RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
             .stroke(Color.black.opacity(0.035), lineWidth: 1)
     }
 
@@ -2837,7 +3264,7 @@ private struct WeatherDetailSheet: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, minHeight: 134, maxHeight: 134, alignment: .topLeading)
-        .background(cardFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(cardFill, in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         .overlay(cardStroke)
     }
 
@@ -2925,7 +3352,7 @@ private struct WeatherDetailSheet: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(cardFill, in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         .overlay(cardStroke)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("未来十二小时气温趋势")
@@ -3449,7 +3876,7 @@ private struct WeatherDetailSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             Color(red: 0xFF / 255, green: 0xF6 / 255, blue: 0xEC / 255),
-            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+            in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
         )
     }
 
@@ -3509,7 +3936,7 @@ private struct WeatherDetailSheet: View {
             }
         }
         .padding(14)
-        .background(cardFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(cardFill, in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         .overlay(cardStroke)
     }
 
@@ -3606,126 +4033,6 @@ private struct WeatherDetailSheet: View {
     }
 }
 
-// MARK: - 路况预估(本次出发)
-
-private struct TrafficEstimateSheet: View {
-    let level: Int
-    let status: String
-    let color: Color
-    @Environment(\.dismiss) private var dismiss
-
-    private var progress: Double {
-        switch level {
-        case 0: return 1.0
-        case 1: return 0.62
-        default: return 0.38
-        }
-    }
-
-    private var advice: String {
-        switch level {
-        case 0: return "当前时段整体畅通，适合出发。"
-        case 1: return "车流开始增加，建议避开主干道并预留更多通行时间。"
-        default: return "正值常见高峰，建议错峰出发，注意路口与会车安全。"
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("路况预估")
-                    // 与同页天气/油价/车辆照片弹窗同一档 22pt 粗体：
-                    // 17pt 的标题在同一组底部面板里明显偏小。
-                    .font(.system(size: 17, weight: .bold))
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 48, height: 48)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(IconPressStyle())
-                .accessibilityLabel("关闭")
-            }
-
-            HStack(spacing: 14) {
-                ZStack {
-                    Circle()
-                        .stroke(Theme.separator, lineWidth: 4)
-                    Circle()
-                        .trim(from: 0, to: progress)
-                        .stroke(color, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                    // 畅通时 progress = 1 是整圈实色；弹窗保留道路图标，
-                    // 和首页只看环形的轻量表达拉开信息层级。
-                    Image(systemName: "road.lanes")
-                        .font(.system(size: 18))
-                        .foregroundStyle(color)
-                }
-                .frame(width: 48, height: 48)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(status)
-                        .font(.system(size: 24, weight: .semibold))
-                        // 圆环与车图标可以用亮色，文字不信：亮绿 #33C759 落在白底
-                        // 只有约 1.9:1，24pt 也难读；正文改用同色系的深一档。
-                        .foregroundStyle(Congestion.summaryColor(level))
-                    Text("按当前时段估算")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textSecondary)
-                }
-            }
-            .padding(.top, 10)
-            .padding(.bottom, 20)
-
-            // 两行都只展示时段，避免一行带判定、另一行不带造成信息层级不对等。
-            // 用行距而不是横线分组，避免弹窗里出现两条装饰性分隔线。
-            VStack(spacing: 4) {
-                trafficRow("常见高峰", "07:00–09:00  17:00–19:00")
-                trafficRow("午间", "11:00–13:00")
-            }
-
-            Text(advice)
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.textSecondary)
-                .padding(.vertical, 16)
-
-            Text("路况仅按本地时段估算，未接入实时路况；出发前请结合导航 App 的实时信息。")
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.textSecondary)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Theme.chipBackground)
-                )
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 18)
-        .padding(.bottom, 24)
-        .background(Color.white)
-        // 实测贴合会让正文在测量阶段先被截断、高度越测越小，只能定高；
-        // 380 是这一版内容（22pt 标题 + 两行免责说明）刚好放满、底部只留一组内边距的高度。
-        .presentationDetents([.height(380)])
-        .presentationCornerRadius(24)
-        .presentationBackground(Color.white)
-        .presentationDragIndicator(.visible)
-    }
-
-    private func trafficRow(_ title: String, _ value: String) -> some View {
-        HStack {
-            Text(title)
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.textSecondary)
-            Spacer()
-            Text(value)
-                .font(.system(size: 13, weight: .medium))
-                .multilineTextAlignment(.trailing)
-        }
-        .frame(minHeight: 44)
-    }
-}
 
 // MARK: - 油价(本次出发)
 
@@ -3829,6 +4136,14 @@ struct FuelQuote: Equatable {
     let p92: Double?
     let p95: Double?
     let p98: Double?
+
+    func price(for grade: Int) -> Double? {
+        switch grade {
+        case 92: return p92
+        case 98: return p98
+        default: return p95
+        }
+    }
 }
 
 /// 省级油价查询(无需 key),30 分钟缓存；失败保留上一次结果
@@ -4147,7 +4462,7 @@ private struct VehicleDetailSheet: View {
         // 中间空出近百 pt；改成按实测内容贴合，估算值只做兜底。
         .fittedSheetHeight(fallback: detentHeight)
         .presentationDragIndicator(.hidden)
-        .presentationCornerRadius(24)
+        .presentationCornerRadius(Radius.sheet)
         .presentationBackground(Color.white)
         .wellwayDialog(
             isPresented: $showSetDefaultFailed,
@@ -4167,7 +4482,7 @@ private struct VehicleDetailSheet: View {
                     Image(uiImage: photo)
                         .resizable()
                         .scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                 } else {
                     ModelImage(model: model)
                 }
@@ -4407,9 +4722,9 @@ private struct NearbyActivityMapScreen: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(Color.white.opacity(0.96))
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                         .strokeBorder(Color.black.opacity(0.05), lineWidth: 0.5)
                 )
                 .shadow(color: Color.black.opacity(0.12), radius: 10, x: 0, y: 4)
@@ -4530,9 +4845,9 @@ private struct NearbyActivityMapScreen: View {
         }
         .padding(16)
         .background(Color.white.opacity(0.97))
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
                 .strokeBorder(Color.black.opacity(0.06), lineWidth: 0.5)
         )
         .shadow(color: Color.black.opacity(0.16), radius: 18, x: 0, y: 8)
@@ -4581,18 +4896,11 @@ private struct NearbyActivityMapScreen: View {
     }
 
     private var selfMarker: some View {
-        ZStack {
-            Circle()
-                .fill(Color(red: 0.04, green: 0.52, blue: 1.0).opacity(0.18))
-                .frame(width: 46, height: 46)
-            Circle()
-                .fill(Color.white)
-                .frame(width: 24, height: 24)
-                .shadow(color: Color.black.opacity(0.20), radius: 5, x: 0, y: 2)
-            Circle()
-                .fill(Color(red: 0.04, green: 0.52, blue: 1.0))
-                .frame(width: 14, height: 14)
-        }
+        WellwayLocationPuck(
+            mode: .consumer,
+            size: .small,
+            tint: Color(red: 0.04, green: 0.52, blue: 1.0)
+        )
         .accessibilityLabel("你的位置")
     }
 

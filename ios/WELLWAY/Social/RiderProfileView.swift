@@ -66,7 +66,7 @@ struct RiderProfileView: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 48)
                             .background(Color.black)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                         }
                         .buttonStyle(SolidPressStyle())
                     }
@@ -233,7 +233,7 @@ struct RiderProfileView: View {
             .padding(20)
         }
         .frame(height: 204)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             "累计里程 \(totalKmText) 公里，\(mileageLevel.name)，距下一段位 \(meterText(remaining)) 公里"
@@ -242,9 +242,9 @@ struct RiderProfileView: View {
 
     private var heroCaption: String {
         if let rideCount {
-            return "\(rideCount) 次骑行  ·  \(shown.vehicleType)"
+            return "\(rideCount) 次骑行  \(shown.vehicleType)"
         }
-        return "\(shown.areas.count) 个常跑片区  ·  \(shown.vehicleType)"
+        return "\(shown.areas.count) 个常跑片区  \(shown.vehicleType)"
     }
 
     private var speedCard: some View {
@@ -421,7 +421,7 @@ struct RiderProfileView: View {
                         .padding(.horizontal, 11)
                         .frame(height: 34)
                         .background(Color.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                     }
                     if shown.areas.count > 3 {
                         Text("+\(shown.areas.count - 3)")
@@ -743,18 +743,7 @@ struct RiderProfileEditView: View {
                         store.me.avatar = style
                     } label: {
                         VStack(spacing: 6) {
-                            ZStack {
-                                Circle()
-                                    .fill(LinearGradient(
-                                        colors: style.gradient,
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    ))
-                                Image(systemName: style.symbol)
-                                    .font(.system(size: 20, weight: .semibold))
-                                    .foregroundStyle(Color.white.opacity(0.92))
-                            }
-                            .frame(width: 56, height: 56)
+                            RiderPortraitView(style: style, size: 56)
                             .overlay {
                                 Circle()
                                     .stroke(store.me.avatar == style ? Color.black : Color.clear, lineWidth: 2)
@@ -853,7 +842,7 @@ struct RiderProfileEditView: View {
                 .foregroundStyle(Theme.textPrimary)
                 .frame(width: 38, height: 38)
                 .background(Theme.lightField)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 Text("主页可见")
                     .font(.system(size: 14, weight: .semibold))
@@ -874,7 +863,7 @@ struct RiderProfileEditView: View {
         }
         .padding(14)
         .background(Theme.bandBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
     }
 
     private var noteSection: some View {
@@ -925,7 +914,7 @@ struct RiderProfileEditView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
                         .background(isOn ? Color.black : Theme.lightField)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                 }
                 .buttonStyle(SolidPressStyle())
             }

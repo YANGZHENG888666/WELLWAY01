@@ -29,7 +29,7 @@ struct MotoRuleCard: View {
             guard let raw else { continue }
             let hint = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !hint.isEmpty else { continue }
-            let head = hint.split(whereSeparator: { $0 == "·" || $0 == "/" || $0 == "／" })
+            let head = hint.split(whereSeparator: { $0 == "·" || $0 == "/" || $0 == "／" || $0.isWhitespace })
                 .first.map(String.init) ?? hint
             let trimmed = head.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { return trimmed }
@@ -57,7 +57,7 @@ struct MotoRuleCard: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.lightField)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         .task(id: city) {
             guard let city else {
                 // 无定位/取不到城市：直接收尾，避免一直停在「正在查询」
@@ -140,10 +140,10 @@ struct RiderPlanCard: View {
             if isLoading {
                 HStack {
                     VStack(alignment: .leading, spacing: 8) {
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
                             .fill(Theme.separator)
                             .frame(width: 176, height: 12)
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
                             .fill(Theme.separator.opacity(0.72))
                             .frame(width: 136, height: 10)
                     }
@@ -302,7 +302,7 @@ struct WeatherDetailStrip: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(warningColor(warning).opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
     }
 
     /// 预警正文常常以标题那句原样开头：去掉重复前缀，避免同一句话出现两遍。

@@ -411,9 +411,9 @@ struct ProfileView: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 22)
             .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                     .stroke(Theme.separator, lineWidth: 1)
             )
             .shadow(color: .black.opacity(0.10), radius: 18, y: 6)

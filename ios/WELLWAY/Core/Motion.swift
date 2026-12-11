@@ -8,6 +8,34 @@ import SwiftUI
 /// - 错峰：列表项按 index * 0.06 递增 delay,总延迟控制在 0.5s 内
 /// - 无障碍：开启「减弱动态效果」时只淡入，不做位移/缩放
 enum Motion {
+    // MARK: 基础
+    /// 100ms 内的颜色/透明度切换，不做位移
+    static let instant = Animation.easeOut(duration: 0.12)
+    /// 按压、开关、勾选：干脆、无明显过冲
+    static let quick = Animation.spring(response: 0.24, dampingFraction: 0.62)
+    /// 默认状态切换：卡片展开、行选中
+    static let standard = Animation.spring(response: 0.38, dampingFraction: 0.86)
+    /// 强调动作：页面内大块内容切换
+    static let emphasized = Animation.spring(response: 0.5, dampingFraction: 0.8)
+
+    // MARK: 具名场景（页面不要写裸 duration）
+    /// 车辆卡片翻页、地图 puck 跟随
+    static let puck = Animation.spring(response: 0.45, dampingFraction: 0.78)
+    /// 筛选 chip 选中/取消
+    static let chip = Animation.spring(response: 0.3, dampingFraction: 0.7)
+    /// 底部 Sheet 入场/退场
+    static let sheetIn = Animation.spring(response: 0.46, dampingFraction: 0.9)
+    /// 舞台式内容切换（对向页记录展开）
+    static let stage = Animation.spring(response: 0.55, dampingFraction: 0.82)
+    /// 大图/大数字 hero 入场
+    static let hero = Animation.spring(response: 0.62, dampingFraction: 0.78)
+    /// Snackbar 进出：260ms ease-out。Uber Base 的 1s 指的是停留时长，
+    /// 不是动画时长；之前把停留时间当成转场，进出会拖到明显卡顿。
+    static let snackbar = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.26)
+    /// Banner 出现/收起
+    static let banner = Animation.spring(response: 0.34, dampingFraction: 0.88)
+
+    // MARK: 兼容旧调用
     /// 入场弹簧(柔和收尾，无明显过冲)
     static let appear = Animation.spring(response: 0.42, dampingFraction: 0.85)
     /// 按压弹簧(干脆)
@@ -83,7 +111,7 @@ struct RowPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(configuration.isPressed ? Theme.lightField : Color.clear)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(Motion.instant, value: configuration.isPressed)
     }
 }
 
@@ -95,7 +123,7 @@ struct IconPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? pressedOpacity : 1)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+            .animation(Motion.instant, value: configuration.isPressed)
     }
 }
 
@@ -105,7 +133,7 @@ struct SolidPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.86 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(Motion.instant, value: configuration.isPressed)
     }
 }
 
@@ -121,10 +149,10 @@ struct TilePressHighlight: ViewModifier {
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
                         guard !pressed else { return }
-                        withAnimation(.easeOut(duration: 0.12)) { pressed = true }
+                        withAnimation(Motion.instant) { pressed = true }
                     }
                     .onEnded { _ in
-                        withAnimation(.easeOut(duration: 0.12)) { pressed = false }
+                        withAnimation(Motion.instant) { pressed = false }
                     }
             )
     }

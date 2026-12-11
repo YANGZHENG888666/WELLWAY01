@@ -98,7 +98,7 @@ struct RideShareCard: View {
 
     private var trackPanel: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
                 .fill(Theme.darkCard)
 
             if hasTrack, unitPoints.count >= 2 {

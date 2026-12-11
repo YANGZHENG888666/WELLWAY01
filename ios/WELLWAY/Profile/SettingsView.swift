@@ -151,13 +151,13 @@ struct SettingsView: View {
             .foregroundStyle(Theme.textSecondary)
             .padding(.leading, 36)
             .padding(.top, top)
-            .padding(.bottom, 2)
+            .padding(.bottom, 4)
     }
 
     private func groupBox<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
             .wellwayBandCard()
-            .padding(.horizontal, 16)
+            .padding(.horizontal, WellwayLayout.pageMargin)
     }
 
     private func permissionRow(_ title: String, text: String, color: Color, detail: String?, action: @escaping () -> Void) -> some View {
@@ -182,8 +182,9 @@ struct SettingsView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Theme.chevron)
             }
-            .padding(.horizontal, 20)
-            .frame(height: detail == nil ? 56 : 68)
+            .padding(.horizontal, WellwayLayout.cardPadding)
+            .padding(.vertical, detail == nil ? 0 : 8)
+            .frame(minHeight: detail == nil ? WellwayLayout.rowHeight : 68)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPressStyle())
@@ -235,8 +236,8 @@ struct SettingsView: View {
                     .foregroundStyle(Theme.chevron)
             }
         }
-        .padding(.horizontal, 20)
-        .frame(height: 56)
+        .padding(.horizontal, WellwayLayout.cardPadding)
+        .frame(minHeight: WellwayLayout.rowHeight)
         .contentShape(Rectangle())
     }
 
@@ -281,8 +282,8 @@ struct SettingsView: View {
             )
         }
         .opacity(notificationOK ? 1 : 0.45)
-        .padding(.horizontal, 20)
-        .frame(height: 56)
+        .padding(.horizontal, WellwayLayout.cardPadding)
+        .frame(minHeight: WellwayLayout.rowHeight)
     }
 
     private var notificationStatusDetail: String? {
@@ -429,7 +430,7 @@ private struct FeedbackInput: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .frame(height: 132, alignment: .topLeading)
             .background(Theme.lightField)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
             .overlay(alignment: .bottomTrailing) {
                 Text("\(text.count)/500")
                     .font(NumericType.display(11))
@@ -477,7 +478,7 @@ struct AboutFeedbackView: View {
                 VStack(spacing: 0) {
                     VStack(spacing: 0) {
                         ZStack {
-                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
                                 .fill(Theme.darkCard)
                             Image("BrandMarkLight")
                                 .resizable()
@@ -585,7 +586,7 @@ struct AboutFeedbackView: View {
             feedbackSheet
                 .presentationDetents([.height(340)])
                 .presentationDragIndicator(.visible)
-                .presentationCornerRadius(24)
+                .presentationCornerRadius(Radius.sheet)
                 .presentationBackground(Color.white)
         }
         .pageMark(16)
@@ -664,7 +665,7 @@ struct AboutFeedbackView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
                 .background(canSubmit ? Color.black : Theme.lightField)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 .opacity(submitting ? 0.65 : 1)
             }
             .buttonStyle(SolidPressStyle())
@@ -690,9 +691,9 @@ struct AboutFeedbackView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(Theme.chevron)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, WellwayLayout.cardPadding)
         .frame(maxWidth: .infinity)
-        .frame(height: 56)
+        .frame(minHeight: WellwayLayout.rowHeight)
         .contentShape(Rectangle())
     }
 

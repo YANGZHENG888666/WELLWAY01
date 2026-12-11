@@ -253,7 +253,7 @@ struct IncidentReportView: View {
         }
         .frame(height: 132)
         .background(Theme.lightField)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         .overlay(alignment: .bottomTrailing) {
             Text("\(note.count)/500")
                 .font(NumericType.display(11))
@@ -416,7 +416,7 @@ struct IncidentReportView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
                         .background(Color.black)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 }
                 .buttonStyle(SolidPressStyle())
             } else {
@@ -450,7 +450,7 @@ struct IncidentReportView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
                         .background(canSubmit || submitting ? Color.black : Theme.lightField)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                     }
                     .buttonStyle(SolidPressStyle())
                     .allowsHitTesting(canSubmit)

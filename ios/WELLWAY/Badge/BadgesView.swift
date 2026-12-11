@@ -104,7 +104,7 @@ struct BadgesView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
                     .background(Color.black)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
             }
             .buttonStyle(SolidPressStyle())
             .padding(.horizontal, 20)
@@ -435,7 +435,7 @@ private struct BadgeShareButton: View {
                 .frame(height: 52)
                 .background(Theme.primary)
                 .foregroundStyle(.white)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         }
         .buttonStyle(SolidPressStyle())
         .sheet(isPresented: $showShare) {
@@ -936,7 +936,7 @@ struct BadgeDetailView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: entry.earnedAt == nil ? 52 : 44)
                         .background(entry.earnedAt == nil ? Color.black : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(SolidPressStyle())
@@ -951,7 +951,7 @@ struct BadgeDetailView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: entry.earnedAt == nil ? 52 : 44)
                         .background(entry.earnedAt == nil ? Color.black : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(SolidPressStyle())

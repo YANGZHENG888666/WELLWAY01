@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wellway 对向页社交模块</title>
+<style>
+  :root {
+    --ink: #111113;
+    --ink-2: #6f7178;
+    --ink-3: #a1a3a9;
+    --line: #ececef;
+    --field: #f6f6f7;
+    --paper: #ffffff;
+    --mint: #22c995;
+    --mint-soft: #e9faf4;
+    --green-ink: #118862;
+    --radius: 20px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #eeede9; }
+  body {
+    width: 1760px;
+    height: 1280px;
+    overflow: hidden;
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .board {
+    width: 1760px;
+    height: 1280px;
+    padding: 48px 70px 50px;
+    background:
+      radial-gradient(1000px 600px at 85% -10%, rgba(255,255,255,.95), transparent 65%),
+      radial-gradient(900px 580px at 8% 110%, rgba(218, 237, 229, .55), transparent 70%),
+      #f1f0ec;
+  }
+  .topbar { display: flex; align-items: flex-end; justify-content: space-between; padding: 0 10px; }
+  .eyebrow { font-size: 13px; line-height: 1; font-weight: 650; letter-spacing: .12em; color: #7b7d7a; margin-bottom: 14px; }
+  h1 { margin: 0; font-size: 38px; line-height: 1.08; letter-spacing: -.035em; font-weight: 720; }
+  .top-note { font-size: 13px; color: #777975; text-align: right; line-height: 1.55; padding-bottom: 2px; }
+  .top-note b { color: #2c2d2b; font-weight: 650; }
+  .options { display: flex; justify-content: center; gap: 52px; margin-top: 32px; }
+  .option { width: 400px; flex: 0 0 400px; }
+  .option-head { height: 65px; display: flex; align-items: flex-start; gap: 11px; padding: 0 2px; }
+  .letter {
+    width: 29px; height: 29px; border-radius: 50%; background: #191918; color: white;
+    display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 720;
+    margin-top: 2px; flex: 0 0 auto;
+  }
+  .option-title { font-size: 18px; line-height: 1.15; font-weight: 700; letter-spacing: -.02em; }
+  .option-sub { font-size: 11.5px; color: #7b7d79; line-height: 1.35; margin-top: 5px; }
+  .option-badge {
+    margin-left: auto; margin-top: 1px; padding: 6px 9px; border: 1px solid rgba(20,20,18,.08);
+    border-radius: 999px; background: rgba(255,255,255,.62); font-size: 10.5px; font-weight: 600; color: #656762; white-space: nowrap;
+  }
+  .phone {
+    width: 400px; height: 848px; padding: 7px; border-radius: 49px;
+    background: linear-gradient(155deg, #2b2b2a 0%, #080808 47%, #333331 100%);
+    box-shadow: 0 32px 70px rgba(36, 37, 32, .18), 0 10px 22px rgba(36, 37, 32, .11), inset 0 0 0 1px rgba(255,255,255,.16);
+    position: relative;
+  }
+  .screen {
+    position: relative; width: 386px; height: 834px; overflow: hidden; border-radius: 42px; background: #fff;
+  }
+  .dynamic-island {
+    position: absolute; z-index: 20; top: 11px; left: 50%; transform: translateX(-50%);
+    width: 113px; height: 30px; border-radius: 20px; background: #050505;
+  }
+  .statusbar {
+    height: 50px; padding: 16px 26px 0; display: flex; justify-content: space-between; align-items: flex-start;
+    font-size: 12px; font-weight: 700; letter-spacing: -.02em; color: #101010;
+  }
+  .status-icons { display: flex; align-items: center; gap: 5px; margin-top: 1px; }
+  .signal { display: flex; align-items: flex-end; gap: 2px; height: 9px; }
+  .signal i { display: block; width: 2.5px; border-radius: 2px; background: #111; }
+  .signal i:nth-child(1) { height: 4px; } .signal i:nth-child(2) { height: 6px; }
+  .signal i:nth-child(3) { height: 8px; } .signal i:nth-child(4) { height: 9px; }
+  .wifi { width: 13px; height: 9px; position: relative; }
+  .wifi:before, .wifi:after { content:""; position:absolute; left:50%; transform:translateX(-50%); border:1.5px solid #111; border-bottom:0; border-left-color:transparent; border-right-color:transparent; border-radius:50% 50% 0 0; }
+  .wifi:before { width: 12px; height: 7px; top: 0; }
+  .wifi:after { width: 5px; height: 3px; top: 5px; }
+  .battery { width: 20px; height: 10px; border: 1.5px solid #111; border-radius: 3px; position: relative; padding: 1.5px; }
+  .battery:after { content:""; position:absolute; width: 2px; height: 5px; border-radius: 0 2px 2px 0; background: #111; right: -4px; top: 2px; }
+  .battery i { display:block; width: 75%; height: 100%; border-radius: 1px; background: #22c995; }
+  .app {
+    height: 784px; padding: 0 18px 72px; position: relative; overflow: hidden;
+  }
+  .page-head { height: 37px; display: flex; align-items: flex-start; justify-content: space-between; }
+  .page-head h2 { margin: 0; font-size: 23px; line-height: 1; font-weight: 720; letter-spacing: -.035em; }
+  .refresh { display:flex; align-items:center; gap: 5px; margin-top: 7px; color: #71737a; font-size: 9.5px; }
+  .refresh svg { width: 12px; height: 12px; }
+  .overview { padding: 12px 0 13px; border-bottom: 1px solid #eeeeef; }
+  .overview-main { display: flex; align-items: baseline; gap: 7px; }
+  .overview-main strong { font-size: 39px; line-height: .9; font-weight: 610; letter-spacing: -.055em; }
+  .overview-main span { font-size: 13.5px; font-weight: 600; letter-spacing: -.01em; }
+  .overview-main em { font-style: normal; margin-left: auto; color: #9a9ca1; font-size: 10px; }
+  .overview-caption { color: #7f8187; font-size: 10.5px; margin-top: 8px; }
+  .split-counts { display: flex; align-items: center; margin-top: 13px; gap: 22px; }
+  .count { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 650; color: #25262a; }
+  .count small { font-size: 10.5px; font-weight: 500; color: #74767c; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: #c9cacf; }
+  .dot.green { background: var(--mint); }
+  .minibar { height: 5px; border-radius: 99px; background: #e7e8e9; margin-top: 12px; overflow: hidden; display: flex; }
+  .minibar i { display:block; width: 42.5%; background: var(--mint); }
+  .route-line { display:flex; align-items:center; gap:7px; margin-top: 12px; font-size: 10.5px; color: #777980; }
+  .route-line b { color: #303136; font-weight: 650; font-size: 11.5px; }
+  .route-line svg { width: 12px; height: 12px; margin-left: auto; opacity: .55; }
+  .section-head { display: flex; align-items: flex-end; justify-content: space-between; margin: 15px 1px 9px; }
+  .section-head h3 { font-size: 14px; margin: 0; line-height: 1.1; font-weight: 700; letter-spacing: -.02em; }
+  .section-head span { font-size: 9.5px; color: #989aa0; }
+
+  /* 头像系统：沿用 Wellway 的抽象山/路/风意象，不用真人照片 */
+  .avatar { border-radius: 50%; flex: 0 0 auto; display:flex; align-items:center; justify-content:center; position:relative; overflow:hidden; box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); }
+  .avatar:after { content:""; position:absolute; inset:0; background: radial-gradient(circle at 32% 18%, rgba(255,255,255,.17), transparent 40%); }
+  .avatar svg { width: 53%; height: 53%; position:relative; z-index:2; color: rgba(255,255,255,.9); }
+  .a1 { background: linear-gradient(145deg,#c79b4b,#78521d); }
+  .a2 { background: linear-gradient(145deg,#a36d57,#593a30); }
+  .a3 { background: linear-gradient(145deg,#646a72,#2e3239); }
+  .a4 { background: linear-gradient(145deg,#557384,#2b4859); }
+  .a5 { background: linear-gradient(145deg,#5f8972,#2d5142); }
+  .a6 { background: linear-gradient(145deg,#8d7da6,#4f4269); }
+  .a7 { background: linear-gradient(145deg,#b9845e,#70432b); }
+  .a8 { background: linear-gradient(145deg,#557d8d,#2d4e5f); }
+
+  .feed-card {
+    border: 1px solid #efeff1; border-radius: 17px; background: #fff; padding: 11px 11px 10px;
+    margin-bottom: 8px; box-shadow: 0 4px 12px rgba(25,25,22,.025);
+  }
+  .feed-top { display: flex; gap: 10px; align-items: center; }
+  .feed-name { font-size: 13.5px; line-height: 1.1; font-weight: 700; letter-spacing: -.01em; }
+  .tags { display: flex; align-items: center; gap: 4px; margin-top: 5px; }
+  .tag { padding: 2.5px 5px; border-radius: 5px; background: #f2f2f4; color: #74767c; font-size: 8.5px; line-height: 1; font-weight: 600; }
+  .tag.green { background: var(--mint-soft); color: var(--green-ink); }
+  .feed-arrow { margin-left: auto; width: 24px; height: 24px; border-radius: 50%; background: #f6f6f7; color: #87898f; display:flex; align-items:center; justify-content:center; }
+  .feed-arrow svg { width: 12px; height: 12px; }
+  .feed-event { display:flex; align-items:center; gap: 6px; margin-top: 9px; font-size: 10.5px; font-weight: 600; color: #3e4045; }
+  .feed-event .dot { width: 5px; height: 5px; }
+  .feed-note { font-size: 9.5px; color: #9a9ca1; margin-top: 5px; padding-left: 11px; }
+  .feed-card.featured { background: linear-gradient(135deg,#f7fffb,#effaf6); border-color: #dff4eb; }
+  .browse-all {
+    height: 32px; border-radius: 11px; background: #f5f5f6; color:#5d5f65;
+    display:flex; align-items:center; justify-content:center; gap:5px; font-size:10.5px; font-weight:650; margin-top: 2px;
+  }
+
+  .people-card { border-radius: 18px; background: #f7f7f8; padding: 0 12px; }
+  .person { display:flex; align-items:center; gap: 11px; height: 81px; border-bottom: 1px solid #e9e9eb; }
+  .person:last-child { border-bottom: 0; }
+  .person-info { min-width: 0; flex: 1; }
+  .person-name { font-size: 13.5px; font-weight: 700; letter-spacing: -.01em; }
+  .person-pills { display:flex; gap:4px; margin-top:4px; }
+  .person-meta { font-size: 9.5px; color:#8d8f95; margin-top: 5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .profile-link { display:flex; align-items:center; gap:3px; color:#6e7076; font-size:9px; font-weight:600; margin-left: 4px; }
+  .profile-link svg { width: 12px; height: 12px; }
+  .privacy-note { display:flex; align-items:flex-start; gap:6px; color:#a0a2a7; font-size:9px; line-height:1.55; padding: 10px 3px 0; }
+  .privacy-note svg { width:11px; height:11px; margin-top:1px; flex:0 0 auto; }
+  .view-all { margin-top: 9px; height: 34px; border-radius: 11px; border: 1px solid #e7e7e9; display:flex; align-items:center; justify-content:center; font-size:10.5px; font-weight:650; color:#5d5f65; background:#fff; }
+
+  .route-hero {
+    height: 151px; border-radius: 20px; overflow:hidden; position:relative; color:white;
+    background: linear-gradient(145deg,#111b20,#142f33 48%,#1c4137);
+    margin-top: 10px;
+  }
+  .route-hero:before {
+    content:""; position:absolute; inset:0; opacity:.55;
+    background-image:
+      linear-gradient(28deg, transparent 0 47%, rgba(117,161,167,.18) 47.5% 48.2%, transparent 48.7%),
+      linear-gradient(102deg, transparent 0 56%, rgba(117,161,167,.16) 56.5% 57.2%, transparent 57.7%),
+      linear-gradient(158deg, transparent 0 41%, rgba(117,161,167,.12) 41.5% 42.3%, transparent 42.8%);
+    background-size: 87px 74px, 119px 88px, 71px 101px;
+  }
+  .route-hero:after {
+    content:""; position:absolute; left:-45px; bottom:-74px; width: 300px; height: 170px;
+    border: 44px solid rgba(32, 87, 94, .18); border-radius: 50%; transform: rotate(-12deg);
+  }
+  .route-copy { position:absolute; z-index:3; left:14px; top:13px; right:14px; }
+  .route-kicker { font-size:8.5px; letter-spacing:.13em; color:rgba(255,255,255,.58); font-weight:650; }
+  .route-name { font-size:16px; font-weight:700; letter-spacing:-.02em; margin-top:5px; }
+  .route-stats { display:flex; align-items:center; gap:14px; position:absolute; z-index:3; left:14px; bottom:13px; }
+  .route-stat { font-size:8.5px; color:rgba(255,255,255,.55); line-height:1.1; }
+  .route-stat b { display:block; color:white; font-size:13px; margin-bottom:3px; font-weight:650; }
+  .squad { margin-left:auto; display:flex; align-items:center; gap:7px; }
+  .squad-stack { display:flex; }
+  .squad-stack .avatar { width:27px!important; height:27px!important; border:2px solid #183027; margin-left:-7px; }
+  .squad-stack .avatar:first-child { margin-left:0; }
+  .squad-text { font-size:8px; color:rgba(255,255,255,.66); line-height:1.3; }
+  .squad-text b { display:block; font-size:10.5px; color:white; font-weight:650; }
+  .route-path { position:absolute; z-index:2; inset:0; }
+  .route-path svg { width:100%; height:100%; }
+  .squad-cards { display:flex; gap:9px; overflow:hidden; margin-top: 2px; }
+  .rider-card { width: 141px; height: 192px; flex:0 0 141px; border-radius: 17px; background:#f7f7f8; padding: 12px 11px 10px; display:flex; flex-direction:column; }
+  .rider-card:nth-child(2) { background:#f2f8f5; }
+  .rider-card:nth-child(3) { background:#f7f4ef; }
+  .rider-card .avatar { margin: 1px 0 9px; }
+  .rider-name { font-size:12.5px; font-weight:700; letter-spacing:-.01em; }
+  .rider-tags { display:flex; gap:3px; margin-top:5px; }
+  .rider-state { font-size:8.5px; color:#73757b; margin-top:10px; min-height:24px; line-height:1.45; }
+  .rider-state b { display:block; color:#313238; font-size:9px; font-weight:650; }
+  .rider-bottom { margin-top:auto; display:flex; align-items:center; justify-content:space-between; }
+  .rider-bottom span { font-size:8.5px; font-weight:650; color:#4d4f55; }
+  .mini-arrow { width:22px; height:22px; border-radius:50%; background:white; display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,.04); }
+  .mini-arrow svg { width:11px; height:11px; color:#72747a; }
+  .pager-dots { display:flex; justify-content:center; gap:5px; margin-top: 10px; }
+  .pager-dots i { width:4px; height:4px; border-radius:50%; background:#d4d5d7; }
+  .pager-dots i:first-child { width:14px; border-radius:99px; background:#54565b; }
+
+  .tabbar {
+    position:absolute; left: 24px; right:24px; bottom: 15px; height: 58px; border-radius: 29px;
+    background: rgba(250,250,250,.94); border: 1px solid rgba(20,20,20,.055); box-shadow: 0 7px 20px rgba(0,0,0,.055);
+    display:flex; align-items:center; justify-content:space-around; padding: 0 10px;
+  }
+  .tab { width: 43px; height: 40px; display:flex; align-items:center; justify-content:center; color:#171719; }
+  .tab svg { width:22px; height:22px; }
+  .tab.active { background:#ededed; border-radius: 20px; width: 68px; }
+  .pit { font-size: 12px; font-weight: 650; letter-spacing:-.03em; border:1.4px solid #1c1c1d; width:21px; height:21px; display:flex; align-items:center; justify-content:center; border-radius:3px; }
+  .home-depart { width: 22px; height: 22px; background:#111; clip-path: polygon(50% 0,100% 100%,50% 74%,0 100%); }
+  .footnote { text-align:center; font-size: 12px; color:#7d7f7a; margin-top: 20px; }
+  .footnote b { color:#242522; font-weight:650; }
+</style>
+</head>
+<body>
+<main class="board">
+  <header class="topbar">
+    <div>
+      <div class="eyebrow">WELLWAY · OPPOSITE DIRECTION</div>
+      <h1>对向页的骑友模块，做成了 3 个方向</h1>
+    </div>
+    <div class="top-note">参考主流社交 App 的人物信息层级<br><b>保留匿名档案，不做私信 / 关注 / 搭讪</b></div>
+  </header>
+
+  <section class="options">
+    <article class="option">
+      <div class="option-head">
+        <div class="letter">A</div>
+        <div>
+          <div class="option-title">骑友动态流</div>
+          <div class="option-sub">像 Instagram / 小红书的信息流，最热闹</div>
+        </div>
+        <div class="option-badge">氛围感最强</div>
+      </div>
+      <div class="phone"><div class="screen">
+        <div class="dynamic-island"></div>
+        <div class="statusbar"><span>9:41</span><div class="status-icons"><div class="signal"><i></i><i></i><i></i><i></i></div><div class="wifi"></div><div class="battery"><i></i></div></div></div>
+        <div class="app">
+          <div class="page-head"><h2>对向</h2><div class="refresh">19 分钟前更新 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/></svg></div></div>
+          <div class="overview">
+            <div class="overview-main"><strong>7</strong><span>位骑手</span><em>东城区</em></div>
+            <div class="overview-caption">正在附近骑行</div>
+            <div class="split-counts"><div class="count">3 <small>对向驶来</small><i class="dot green"></i></div><div class="count">4 <small>后方同向</small><i class="dot"></i></div></div>
+            <div class="minibar"><i></i></div>
+            <div class="route-line"><span>当前路线</span><b>四惠桥通勤线</b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg></div>
+          </div>
+          <div class="section-head"><h3>同路线骑友</h3><span>匿名 · 6 位</span></div>
+          <div class="feed-card featured">
+            <div class="feed-top">
+              <div class="avatar a1" style="width:48px;height:48px"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M5 34l13-18 8 10 5-6 12 14"/><path d="M8 38h32"/></svg></div>
+              <div><div class="feed-name">夜航 89</div><div class="tags"><span class="tag">跑山</span><span class="tag">跨骑</span><span class="tag green">刚骑完</span></div></div>
+              <div class="feed-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg></div>
+            </div>
+            <div class="feed-event"><i class="dot green"></i>刚完成「四惠桥通勤线」</div>
+            <div class="feed-note">本周第 3 次骑这条线 · 常跑 门头沟</div>
+          </div>
+          <div class="feed-card">
+            <div class="feed-top">
+              <div class="avatar a3" style="width:48px;height:48px"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="24" cy="24" r="4"/><path d="M13 35l5-8 6 5 6-8 5 11"/></svg></div>
+              <div><div class="feed-name">山风 41</div><div class="tags"><span class="tag">通勤</span><span class="tag">街车</span><span class="tag green">正在这条线</span></div></div>
+              <div class="feed-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg></div>
+            </div>
+            <div class="feed-event"><i class="dot green"></i>正在前往「四惠桥通勤线」</div>
+            <div class="feed-note">累计骑行 12,480 km · 常跑 海淀</div>
+          </div>
+          <div class="feed-card">
+            <div class="feed-top">
+              <div class="avatar a5" style="width:48px;height:48px"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M5 28c6-7 12-7 19 0s13 7 19 0"/><path d="M5 37c6-7 12-7 19 0s13 7 19 0"/></svg></div>
+              <div><div class="feed-name">长坡 73</div><div class="tags"><span class="tag">夜骑</span><span class="tag">拉力</span></div></div>
+              <div class="feed-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg></div>
+            </div>
+            <div class="feed-event"><i class="dot"></i>稍后计划出发</div>
+            <div class="feed-note">常跑 怀柔 · 延庆</div>
+          </div>
+          <div class="browse-all">查看全部 6 位匿名骑友</div>
+          <div class="tabbar">
+            <div class="tab"><span class="pit">Pit</span></div>
+            <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8.5"/><path d="M15.4 8.6l-2.2 4.6-4.6 2.2 2.2-4.6 4.6-2.2z"/></svg></div>
+            <div class="tab"><i class="home-depart"></i></div>
+            <div class="tab active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="9" r="2.7"/><circle cx="16.4" cy="9" r="2.3"/><path d="M4.2 19c.3-3.5 2.1-5.3 4.8-5.3s4.5 1.8 4.8 5.3"/><path d="M14.6 14c2.5.1 4.1 1.7 4.4 4.5"/></svg></div>
+            <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="3.2"/><path d="M5 20c.4-4.4 3-6.4 7-6.4s6.6 2 7 6.4"/></svg></div>
+          </div>
+        </div>
+      </div></div>
+    </article>
+
+    <article class="option">
+      <div class="option-head">
+        <div class="letter">B</div>
+        <div>
+          <div class="option-title">骑友人物列表</div>
+          <div class="option-sub">像通讯录 / 推荐好友，信息最清楚</div>
+        </div>
+        <div class="option-badge">最稳妥</div>
+      </div>
+      <div class="phone"><div class="screen">
+        <div class="dynamic-island"></div>
+        <div class="statusbar"><span>9:41</span><div class="status-icons"><div class="signal"><i></i><i></i><i></i><i></i></div><div class="wifi"></div><div class="battery"><i></i></div></div></div>
+        <div class="app">
+          <div class="page-head"><h2>对向</h2><div class="refresh">19 分钟前更新 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/></svg></div></div>
+          <div class="overview">
+            <div class="overview-main"><strong>7</strong><span>位骑手</span><em>东城区</em></div>
+            <div class="overview-caption">正在附近骑行</div>
+            <div class="split-counts"><div class="count">3 <small>对向驶来</small><i class="dot green"></i></div><div class="count">4 <small>后方同向</small><i class="dot"></i></div></div>
+            <div class="minibar"><i></i></div>
+            <div class="route-line"><span>当前路线</span><b>四惠桥通勤线</b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg></div>
+          </div>
+          <div class="section-head"><h3>同路线骑友</h3><span>匿名 · 6 位</span></div>
+          <div class="people-card">
+            <div class="person">
+              <div class="avatar a1" style="width:53px;height:53px"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M5 34l13-18 8 10 5-6 12 14"/><path d="M8 38h32"/></svg></div>
+              <div class="person-info"><div class="person-name">夜航 89</div><div class="person-pills"><span class="tag">跑山</span><span class="tag">跨骑</span></div><div class="person-meta">常跑 门头沟 · 怀柔</div></div>
+              <div class="profile-link">档案 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg></div>
+            </div>
+            <div class="person">
+              <div class="avatar a3" style="width:53px;height:53px"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="24" cy="24" r="4"/><path d="M13 35l5-8 6 5 6-8 5 11"/></svg></div>
+              <div class="person-info"><div class="person-name">山风 41</div><div class="person-pills"><span class="tag">通勤</span><span class="tag">街车</span></div><div class="person-meta">常跑 海淀 · 朝阳</div></div>
+              <div class="profile-link">档案 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg></div>
+            </div>
+            <div class="person">
+              <div class="avatar a5" style="width:53px;height:53px"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M5 28c6-7 12-7 19 0s13 7 19 0"/><path d="M5 37c6-7 12-7 19 0s13 7 19 0"/></svg></div>
+              <div class="person-info"><div class="person-name">长坡 73</div><div class="person-pills"><span class="tag">夜骑</span><span class="tag">拉力</span></div><div class="person-meta">常跑 怀柔 · 延庆</div></div>
+              <div class="profile-link">档案 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg></div>
+            </div>
+          </div>
+          <div class="view-all">查看全部 6 位匿名骑友</div>
+          <div class="privacy-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="10" width="14" height="10" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><span>仅展示匿名骑行档案。不显示精确位置、出发地，也不提供私信与关注。</span></div>
+          <div class="tabbar">
+            <div class="tab"><span class="pit">Pit</span></div>
+            <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8.5"/><path d="M15.4 8.6l-2.2 4.6-4.6 2.2 2.2-4.6 4.6-2.2z"/></svg></div>
+            <div class="tab"><i class="home-depart"></i></div>
+            <div class="tab active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="9" r="2.7"/><circle cx="16.4" cy="9" r="2.3"/><path d="M4.2 19c.3-3.5 2.1-5.3 4.8-5.3s4.5 1.8 4.8 5.3"/><path d="M14.6 14c2.5.1 4.1 1.7 4.4 4.5"/></svg></div>
+            <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="3.2"/><path d="M5 20c.4-4.4 3-6.4 7-6.4s6.6 2 7 6.4"/></svg></div>
+          </div>
+        </div>
+      </div></div>
+    </article>
+
+    <article class="option">
+      <div class="option-head">
+        <div class="letter">C</div>
+        <div>
+          <div class="option-title">路线骑友小队</div>
+          <div class="option-sub">路线做主角，人物卡带一点探险感</div>
+        </div>
+        <div class="option-badge">最有归属感</div>
+      </div>
+      <div class="phone"><div class="screen">
+        <div class="dynamic-island"></div>
+        <div class="statusbar"><span>9:41</span><div class="status-icons"><div class="signal"><i></i><i></i><i></i><i></i></div><div class="wifi"></div><div class="battery"><i></i></div></div></div>
+        <div class="app">
+          <div class="page-head"><h2>对向</h2><div class="refresh">19 分钟前更新 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/></svg></div></div>
+          <div class="overview" style="padding-bottom:7px;border-bottom:0">
+            <div class="overview-main"><strong>7</strong><span>位骑手</span><em>东城区</em></div>
+            <div class="overview-caption">正在附近骑行</div>
+            <div class="split-counts"><div class="count">3 <small>对向驶来</small><i class="dot green"></i></div><div class="count">4 <small>后方同向</small><i class="dot"></i></div></div>
+            <div class="minibar"><i></i></div>
+          </div>
+          <div class="route-hero">
+            <div class="route-path"><svg viewBox="0 0 354 151" preserveAspectRatio="none"><path d="M30 112 C74 92, 79 54, 127 65 S190 112, 236 82 S300 37, 337 48" fill="none" stroke="#31db9f" stroke-width="4" stroke-linecap="round"/><path d="M30 112 C74 92, 79 54, 127 65 S190 112, 236 82 S300 37, 337 48" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="1" stroke-linecap="round"/><circle cx="30" cy="112" r="5" fill="#31db9f" stroke="#0e241d" stroke-width="3"/><circle cx="337" cy="48" r="5" fill="#fff" stroke="#0e241d" stroke-width="3"/></svg></div>
+            <div class="route-copy"><div class="route-kicker">CURRENT ROUTE</div><div class="route-name">四惠桥通勤线</div></div>
+            <div class="route-stats"><div class="route-stat"><b>18.6 km</b>路线里程</div><div class="route-stat"><b>42 min</b>预计用时</div><div class="squad"><div class="squad-stack"><div class="avatar a2"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="24" cy="18" r="7"/><path d="M8 39c3-10 8-15 16-15s13 5 16 15"/></svg></div><div class="avatar a4"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M7 33l11-15 7 9 5-6 11 12"/></svg></div><div class="avatar a6"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M9 18h30M14 29h20M20 40h8"/></svg></div></div><div class="squad-text"><b>6 位</b>同路骑友</div></div></div>
+          </div>
+          <div class="section-head"><h3>这条线上的小队</h3><span>左滑看看谁在路上</span></div>
+          <div class="squad-cards">
+            <div class="rider-card">
+              <div class="avatar a1" style="width:58px;height:58px"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M5 34l13-18 8 10 5-6 12 14"/><path d="M8 38h32"/></svg></div>
+              <div class="rider-name">夜航 89</div>
+              <div class="rider-tags"><span class="tag">跑山</span><span class="tag">跨骑</span></div>
+              <div class="rider-state"><b>刚刚骑完</b>本周第 3 次经过</div>
+              <div class="rider-bottom"><span>查看档案</span><div class="mini-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg></div></div>
+            </div>
+            <div class="rider-card">
+              <div class="avatar a3" style="width:58px;height:58px"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="24" cy="24" r="4"/><path d="M13 35l5-8 6 5 6-8 5 11"/></svg></div>
+              <div class="rider-name">山风 41</div>
+              <div class="rider-tags"><span class="tag">通勤</span><span class="tag">街车</span></div>
+              <div class="rider-state"><b>正在这条线</b>累计 12,480 km</div>
+              <div class="rider-bottom"><span>查看档案</span><div class="mini-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg></div></div>
+            </div>
+            <div class="rider-card">
+              <div class="avatar a5" style="width:58px;height:58px"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M5 28c6-7 12-7 19 0s13 7 19 0"/><path d="M5 37c6-7 12-7 19 0s13 7 19 0"/></svg></div>
+              <div class="rider-name">长坡 73</div>
+              <div class="rider-tags"><span class="tag">夜骑</span><span class="tag">拉力</span></div>
+              <div class="rider-state"><b>稍后出发</b>常跑 怀柔 · 延庆</div>
+              <div class="rider-bottom"><span>查看档案</span><div class="mini-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg></div></div>
+            </div>
+          </div>
+          <div class="pager-dots"><i></i><i></i><i></i></div>
+          <div class="privacy-note" style="padding-top:8px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="10" width="14" height="10" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><span>只展示匿名档案与路线关系，不显示精确距离和实时坐标。</span></div>
+          <div class="tabbar">
+            <div class="tab"><span class="pit">Pit</span></div>
+            <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8.5"/><path d="M15.4 8.6l-2.2 4.6-4.6 2.2 2.2-4.6 4.6-2.2z"/></svg></div>
+            <div class="tab"><i class="home-depart"></i></div>
+            <div class="tab active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="9" r="2.7"/><circle cx="16.4" cy="9" r="2.3"/><path d="M4.2 19c.3-3.5 2.1-5.3 4.8-5.3s4.5 1.8 4.8 5.3"/><path d="M14.6 14c2.5.1 4.1 1.7 4.4 4.5"/></svg></div>
+            <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="3.2"/><path d="M5 20c.4-4.4 3-6.4 7-6.4s6.6 2 7 6.4"/></svg></div>
+          </div>
+        </div>
+      </div></div>
+    </article>
+  </section>
+
+  <div class="footnote">直接回复 <b>A / B / C</b>，或者告诉我“A 的头像 + B 的列表 + C 的路线头图”，我按你的选择继续落地。</div>
+</main>
+</body>
+</html>

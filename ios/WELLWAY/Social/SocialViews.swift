@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import MapKit
 import CoreLocation
+import CoreImage
 import Observation
 import Supabase
 
@@ -194,7 +195,7 @@ struct NotificationsView: View {
                         HStack(alignment: .top, spacing: 14) {
                             block
                                 .frame(width: 22, height: 22)
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
                             VStack(alignment: .leading, spacing: 9) {
                                 HStack {
                                     block.frame(width: 132, height: 15).clipShape(Capsule())
@@ -655,7 +656,7 @@ struct RidersView: View {
                         if isLoading {
                             VStack(alignment: .leading, spacing: 16) {
                                 Capsule().fill(Theme.lightField).frame(width: 92, height: 12)
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                                     .fill(Theme.lightField).frame(width: 74, height: 52)
                                 Capsule().fill(Theme.lightField).frame(width: 120, height: 12)
                             }
@@ -759,47 +760,84 @@ struct LatestEncounterRide: Identifiable {
     let summary: RideSummary
 }
 
+extension LatestEncounterRide {
+    /// 历史行首屏不带 GPS 点，展开时补拉后再回填同一条记录。
+    func withTrack(_ track: [CLLocationCoordinate2D]) -> LatestEncounterRide {
+        var summary = summary
+        summary.track = track
+        return LatestEncounterRide(id: id, route: route, summary: summary)
+    }
+}
+
 /// 从 `ride_records` + `ride_points` 还原最近一次已完成骑行。
 /// 这里只读取，不会写任何相遇数据：相遇人员仍由本次骑行 id 稳定派生。
 @MainActor
 enum RideEncounterHistoryLoader {
     static func latest(client: SupabaseClient, userId: UUID) async -> LatestEncounterRide? {
-        let record: RideRecord
-        do {
-            guard let loaded = try await latestRecord(client: client, userId: userId, includeName: true) else {
-                return nil
-            }
-            record = loaded
-        } catch {
-            guard let loaded = try? await latestRecord(client: client, userId: userId, includeName: false) else {
-                return nil
-            }
-            return await assemble(record: loaded, client: client)
-        }
-        return await assemble(record: record, client: client)
+        await recent(client: client, userId: userId, limit: 1).first
     }
 
-    private static func latestRecord(
+    /// 对向页首页只展示最近若干次骑行。第一趟带真实轨迹用于沉浸地图；
+    /// 更早的记录先不带轨迹，展开行时再按需补拉，避免首屏一次下载多份 GPS 点。
+    static func recent(
         client: SupabaseClient,
         userId: UUID,
-        includeName: Bool
-    ) async throws -> RideRecord? {
+        limit: Int = 6
+    ) async -> [LatestEncounterRide] {
+        let records: [RideRecord]
+        do {
+            records = try await recentRecords(
+                client: client,
+                userId: userId,
+                includeName: true,
+                limit: limit
+            )
+        } catch {
+            records = (try? await recentRecords(
+                client: client,
+                userId: userId,
+                includeName: false,
+                limit: limit
+            )) ?? []
+        }
+
+        var rides: [LatestEncounterRide] = []
+        rides.reserveCapacity(records.count)
+        for (index, record) in records.enumerated() {
+            rides.append(await assemble(
+                record: record,
+                client: client,
+                includeTrack: index == 0
+            ))
+        }
+        return rides
+    }
+
+    private static func recentRecords(
+        client: SupabaseClient,
+        userId: UUID,
+        includeName: Bool,
+        limit: Int
+    ) async throws -> [RideRecord] {
         let columns = includeName
             ? "id, name, user_id, route_id, vehicle_id, started_at, ended_at, distance_m, duration_s, avg_speed_kmh, max_speed_kmh, elevation_gain_m, status"
             : "id, user_id, route_id, vehicle_id, started_at, ended_at, distance_m, duration_s, avg_speed_kmh, max_speed_kmh, elevation_gain_m, status"
-        let rows: [RideRecord] = try await client
+        return try await client
             .from("ride_records")
             .select(columns)
             .eq("user_id", value: userId)
             .eq("status", value: "completed")
             .order("started_at", ascending: false)
-            .limit(1)
+            .limit(limit)
             .execute()
             .value
-        return rows.first
     }
 
-    private static func assemble(record: RideRecord, client: SupabaseClient) async -> LatestEncounterRide {
+    private static func assemble(
+        record: RideRecord,
+        client: SupabaseClient,
+        includeTrack: Bool
+    ) async -> LatestEncounterRide {
         let route: Route
         if let routeId = record.routeId,
            let loaded: Route = try? await client
@@ -814,7 +852,9 @@ enum RideEncounterHistoryLoader {
             route = .freeRide
         }
 
-        let track = await loadTrack(client: client, rideId: record.id)
+        let track = includeTrack
+            ? await loadTrack(client: client, rideId: record.id)
+            : []
         let summary = RideSummary(
             record: record,
             checkedCheckpointIds: [],
@@ -889,7 +929,7 @@ private struct RiderReactionEntry: Identifiable {
         var parts = [profile.style.title]
         if !profile.vehicleType.isEmpty { parts.append(profile.vehicleType) }
         if let area = profile.areas.first { parts.append("常在 \(area)") }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: "  ")
     }
 }
 
@@ -930,9 +970,9 @@ private struct EncounterFollowReminderDialog: View {
                 } label: {
                     HStack(spacing: 7) {
                         ZStack {
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
                                 .fill(optOut ? Theme.success : Color.clear)
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
                                 .stroke(optOut ? Color.clear : Color.white.opacity(0.34), lineWidth: 1.2)
                             if optOut {
                                 Image(systemName: "checkmark")
@@ -990,14 +1030,14 @@ private struct EncounterFollowReminderDialog: View {
             }
             .frame(width: 300)
             .background(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
                     .fill(Color(red: 0x24 / 255, green: 0x26 / 255, blue: 0x2C / 255))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
                     .stroke(Color.white.opacity(0.08), lineWidth: 1)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
             .shadow(color: Color.black.opacity(0.4), radius: 24, y: 10)
         }
     }
@@ -1005,6 +1045,13 @@ private struct EncounterFollowReminderDialog: View {
 
 /// 对向：附近匿名骑手汇总（只显示数量，不展示任何骑手身份）
 struct TeamRidersView: View {
+    private enum EncounterSection: String, CaseIterable, Identifiable {
+        case encounters = "对向"
+        case greetings = "招呼"
+
+        var id: String { rawValue }
+    }
+
     @Environment(AuthManager.self) private var auth
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
@@ -1038,15 +1085,23 @@ struct TeamRidersView: View {
     @State private var selectedRider: RiderProfile?
     /// 骑友推荐按批轮换。上千人时不提供全量名单，只在最相关的一小批里轮换。
     @State private var riderBatch = 0
-    /// 最近一次已完成骑行的相遇回顾；只在该用户还没有任何完成记录时不出现。
-    @State private var latestEncounter: LatestEncounterRide?
+    /// 最近几次已完成骑行：第一条用沉浸地图展示，其余按时间倒序折叠成消息列表。
+    @State private var recentEncounters: [LatestEncounterRide] = []
     @State private var openedEncounter: LatestEncounterRide?
+    @State private var expandedEncounterID: UUID?
+    @State private var loadingTrackRideID: UUID?
     @State private var encounterLoading = false
     @State private var hasLoadedEncounter = false
     @State private var hasAppearedEncounterPage = false
     /// 「关注与点赞」列表的数据源。关注/点赞发生在回顾页，回到本页时重读一次。
     @State private var reactionEntries: [RiderReactionEntry] = []
     @State private var reactionFilter: ReactionFilter = .all
+    @State private var reactionSheetOpen = false
+    /// 「对向 / 招呼」顶部切换：招呼页只放关注、点赞过的人。
+    @State private var section: EncounterSection = .encounters
+    /// 打过招呼的人单独成列，和左侧历史轨迹并排展示。
+    @State private var greetings: [RiderGreetingRecord] = []
+    @State private var greetingSheetOpen = false
     @State private var anonymousSettingsOpen = false
     /// 从点赞行补关注时，走和回顾页同一条确认流程。
     @State private var pendingFollowProfile: RiderProfile?
@@ -1065,61 +1120,96 @@ struct TeamRidersView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            DesignPageHeader(title: title, showsBack: showsBack, compact: true)
-                .background(Color.white)
+            pageHeader
 
             GeometryReader { proxy in
                 // SE 这类矮屏压缩数字区间距，让最近一次骑行的入口卡尽量留在首屏。
                 let isShort = proxy.size.height < 560
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if isLoading && latestEncounter == nil {
-                            RiderPageSkeleton(compact: isShort)
-                            .padding(.horizontal, 20)
-                            .padding(.top, 16)
-                        } else if loadFailed && latestEncounter == nil {
-                            NetworkErrorView(message: "骑行记录暂时无法更新") {
-                                Task {
-                                    await load()
-                                    await loadLatestEncounter(force: true)
+                ScrollViewReader { scrollProxy in
+                    ScrollView(showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 16) {
+                            if section == .greetings {
+                                greetingsDirectory
+                                    .motionAppear(delay: 0.05)
+                            } else if isLoading && recentEncounters.isEmpty {
+                                RiderPageSkeleton(compact: isShort)
+                                .padding(.horizontal, 20)
+                                .padding(.top, 16)
+                            } else if loadFailed && recentEncounters.isEmpty {
+                                NetworkErrorView(message: "骑行记录暂时无法更新") {
+                                    Task {
+                                        await load()
+                                        await loadLatestEncounter(force: true)
+                                    }
+                                }
+                            } else {
+                                // 这一页只讲「骑完之后」：一次行程的路线、数据，
+                                // 以及途中遇到的人。附近人数和路线运营卡都不再进来。
+                                if let latest = recentEncounters.first {
+                                    latestEncounterHero(latest, compact: isShort)
+                                        .motionAppear(delay: 0.05)
+
+                                    // 关注/点赞入口跟在最近一次骑行之后。
+                                    // 放到并排列表末尾会被底部 Tab 栏压住。
+                                    encounterUtilityRow
+                                        .padding(.horizontal, 20)
+                                        .padding(.top, 12)
+                                        .motionAppear(delay: 0.07)
+
+                                    if recentEncounters.count > 1 || !greetings.isEmpty {
+                                        HStack(alignment: .top, spacing: 12) {
+                                            if recentEncounters.count > 1 {
+                                                earlierEncounterSection(
+                                                    Array(recentEncounters.dropFirst()),
+                                                    compact: true,
+                                                    padded: false
+                                                )
+                                            } else {
+                                                Spacer(minLength: 0)
+                                            }
+
+                                            if !greetings.isEmpty {
+                                                greetingRail
+                                            }
+                                        }
+                                        .padding(.horizontal, 20)
+                                        .motionAppear(delay: 0.08)
+                                    }
+                                } else {
+                                    rideRecordEmptyState
+                                        .frame(
+                                            maxWidth: .infinity,
+                                            minHeight: max(0, proxy.size.height - 124)
+                                        )
+                                        .padding(.horizontal, 20)
+                                        .motionAppear(delay: 0.05)
                                 }
                             }
-                        } else {
-                            // 这一页只讲「骑完之后」：一次行程的路线、数据，
-                            // 以及途中遇到的人。附近人数和路线运营卡都不再进来。
-                            if let latestEncounter {
-                                latestEncounterCard(latestEncounter)
-                                    .padding(.horizontal, 20)
-                                    .motionAppear(delay: 0.05)
-                            } else {
-                                rideRecordEmptyState
-                                    .frame(
-                                        maxWidth: .infinity,
-                                        minHeight: max(0, proxy.size.height - 124)
-                                    )
-                                    .padding(.horizontal, 20)
-                                    .motionAppear(delay: 0.05)
-                            }
-
-                            if !reactionEntries.isEmpty {
-                                reactionSection
-                                    .padding(.horizontal, 20)
-                                    .motionAppear(delay: 0.08)
+                        }
+                        .padding(.top, 8)
+                        // 对向是 Tab 根页面；底部内容可能滚到悬浮 Tab 栏下方。
+                        .padding(.bottom, 144)
+                        .frame(
+                            maxWidth: .infinity,
+                            minHeight: proxy.size.height,
+                            alignment: centersContent ? .center : .top
+                        )
+                    }
+                    .refreshable {
+                        await load()
+                        await loadLatestEncounter(force: true)
+                    }
+                    // 展开历史行后，把它连同详情滚到可见区域，
+                    // 避免「查看相遇回顾」按钮藏在底部 Tab 栏后面。
+                    .onChange(of: expandedEncounterID) { _, newValue in
+                        guard let id = newValue else { return }
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(260))
+                            withAnimation(.easeInOut(duration: 0.3)) {
+                                scrollProxy.scrollTo(id, anchor: .center)
                             }
                         }
                     }
-                    .padding(.top, 8)
-                    // 对向是 Tab 根页面；底部内容可能滚到悬浮 Tab 栏下方。
-                    .padding(.bottom, 108)
-                    .frame(
-                        maxWidth: .infinity,
-                        minHeight: proxy.size.height,
-                        alignment: centersContent ? .center : .top
-                    )
-                }
-                .refreshable {
-                    await load()
-                    await loadLatestEncounter(force: true)
                 }
             }
             .background(Color.white)
@@ -1193,6 +1283,7 @@ struct TeamRidersView: View {
         .onAppear {
             Task { await loadVisibility() }
             refreshReactions()
+            refreshGreetings()
             #if DEBUG
             if LaunchArguments.all.contains("-teamprivacy") {
                 anonymousSettingsOpen = true
@@ -1221,8 +1312,30 @@ struct TeamRidersView: View {
                 .presentationDetents([.height(430), .large])
                 .presentationDragIndicator(.visible)
         }
-        .fullScreenCover(item: $openedEncounter) { latest in
-            RideEncounterView(route: latest.route, summary: latest.summary)
+        .sheet(isPresented: $reactionSheetOpen) {
+            reactionSheet
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $greetingSheetOpen) {
+            greetingSheet
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .fullScreenCover(
+            item: $openedEncounter,
+            onDismiss: {
+                refreshReactions()
+                refreshGreetings()
+            },
+            content: { latest in
+                RideEncounterView(route: latest.route, summary: latest.summary)
+            }
+        )
+        .onChange(of: openedEncounter?.id) { _, value in
+            guard value == nil else { return }
+            refreshReactions()
+            refreshGreetings()
         }
         .overlay {
             if let pendingFollowProfile {
@@ -1230,6 +1343,65 @@ struct TeamRidersView: View {
             }
         }
         .pageMark(66)
+    }
+
+    /// 页头把「对向 / 招呼」做成同一行文字页签，沿用 DesignPageHeader 的标题基线。
+    private var pageHeader: some View {
+        let titleY = DesignPageHeader.compactTitleCenterY
+        return ZStack(alignment: .topLeading) {
+            HStack(spacing: 22) {
+                sectionTab(title, tab: .encounters)
+                sectionTab("招呼", tab: .greetings)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 20)
+            .frame(height: 44)
+            .offset(y: titleY - 22)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: max(48, titleY + 24), alignment: .topLeading)
+        .background(Color.white)
+    }
+
+    private func sectionTab(_ label: String, tab: EncounterSection) -> some View {
+        let isSelected = section == tab
+        return Button {
+            guard section != tab else { return }
+            Haptics.selection()
+            withAnimation(.easeInOut(duration: 0.18)) {
+                section = tab
+            }
+        } label: {
+            Text(label)
+                .font(.system(size: 19, weight: isSelected ? .bold : .semibold))
+                .foregroundStyle(isSelected ? Theme.textPrimary : Theme.textTertiary)
+                .frame(height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+
+    /// 招呼页：所有关注与点赞过的人。筛选、行内状态与操作沿用回顾页那份数据。
+    private var greetingsDirectory: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !reactionEntries.isEmpty {
+                reactionFilterBar(bordered: false)
+            }
+
+            if filteredReactions.isEmpty {
+                reactionEmptyCard(bordered: false)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(filteredReactions) { entry in
+                        reactionRow(entry, bordered: false)
+                    }
+                }
+                .background(Color.white)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 4)
     }
 
     /// 调试入口：验证有方向、无方向、方向未知与零结果四种版式。
@@ -1350,9 +1522,36 @@ struct TeamRidersView: View {
     /// 结束卡的轨迹底图：真实地图快照 + 实际轨迹。
     /// 之前的纯黑底没有信息量，看起来像示意图；行程小结卡应该像滴滴那样
     /// 用地图交代「从哪骑到哪」，所以这里直接取 MapKit 快照。
+    private struct EncounterAvatarStack: View {
+        let people: [RideEncounterMoment]
+        var size: CGFloat = 25
+        var maxCount = 3
+
+        var body: some View {
+            HStack(spacing: -size * 0.32) {
+                ForEach(Array(people.prefix(maxCount))) { moment in
+                    RiderAvatarView(profile: moment.profile, size: size)
+                        .padding(1.5)
+                        .background(Color.white, in: Circle())
+                }
+                if people.count > maxCount {
+                    Text("+\(people.count - maxCount)")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: size, height: size)
+                        .background(Color.black.opacity(0.42), in: Circle())
+                        .padding(1.5)
+                        .background(Color.white.opacity(0.5), in: Circle())
+                }
+            }
+        }
+    }
+
     private struct LatestEncounterTrackThumb: View {
         let track: [CLLocationCoordinate2D]
         var people: [RideEncounterMoment] = []
+        var showsPeople: Bool = true
+        var showsEndpointLabels: Bool = false
         @State private var image: UIImage?
 
         private var validTrack: [CLLocationCoordinate2D] {
@@ -1369,80 +1568,160 @@ struct TeamRidersView: View {
                             .resizable()
                             .scaledToFill()
                     } else {
-                        FallbackTrack(track: validTrack)
+                        // 用户明确要求不能用「示意图」冒充真实轨迹。
+                        // 快照还没回来时只给一个中性地图占位，不画假路线。
+                        ZStack {
+                            Theme.bandBackground
+                            VStack(spacing: 5) {
+                                Image(systemName: "map")
+                                    .font(.system(size: 15, weight: .medium))
+                                Text("地图加载中")
+                                    .font(.system(size: 9.5, weight: .medium))
+                            }
+                            .foregroundStyle(Theme.textTertiary)
+                        }
                     }
                 }
                 .frame(width: size.width, height: size.height)
                 .clipped()
-                .task(id: "\(Int(size.width))x\(Int(size.height))-\(validTrack.count)-\(people.map(\.id).joined(separator: "|"))") {
+                .task(id: "\(Int(size.width))x\(Int(size.height))-\(validTrack.count)-\(showsPeople)-\(showsEndpointLabels)-\(people.map(\.id).joined(separator: "|"))") {
                     guard image == nil else { return }
-                    image = await RideMapSnapshot.render(track: validTrack, size: size, people: people)
-                }
-            }
-        }
-
-        /// 地图快照拿不到时（离线 / 首次定位中）也要给一条轨迹，不能只剩灰底。
-        private struct FallbackTrack: View {
-            let track: [CLLocationCoordinate2D]
-
-            private var unitPoints: [CGPoint] {
-                guard track.count >= 2 else { return [] }
-                let limit = 240
-                let step = max(Int(ceil(Double(track.count) / Double(limit))), 1)
-                var sampled = stride(from: 0, to: track.count, by: step).map { track[$0] }
-                if let last = track.last,
-                   sampled.last.map({ $0.latitude == last.latitude && $0.longitude == last.longitude }) != true {
-                    sampled.append(last)
-                }
-                let lats = sampled.map(\.latitude)
-                let lngs = sampled.map(\.longitude)
-                guard let minLat = lats.min(), let maxLat = lats.max(),
-                      let minLng = lngs.min(), let maxLng = lngs.max() else { return [] }
-                let latSpan = max(maxLat - minLat, 0.0001)
-                let lngSpan = max(maxLng - minLng, 0.0001)
-                return sampled.map {
-                    CGPoint(
-                        x: ($0.longitude - minLng) / lngSpan,
-                        y: 1 - ($0.latitude - minLat) / latSpan
-                    )
-                }
-            }
-
-            var body: some View {
-                GeometryReader { proxy in
-                    let size = proxy.size
-                    let rect = CGRect(
-                        x: size.width * 0.18,
-                        y: size.height * 0.2,
-                        width: size.width * 0.64,
-                        height: size.height * 0.6
-                    )
-                    TrackPreview(
-                        unitPoints: unitPoints,
-                        trackRect: rect,
-                        startDot: CGPoint(x: rect.minX, y: rect.maxY),
-                        endDot: CGPoint(x: rect.maxX, y: rect.minY),
-                        dotSize: 8,
-                        trackColor: Theme.textPrimary.opacity(0.85),
-                        startColor: Theme.success,
-                        endColor: Theme.textPrimary,
-                        endSquare: true
+                    image = await RideMapSnapshot.render(
+                        track: validTrack,
+                        size: size,
+                        people: showsPeople ? people : [],
+                        showsEndpointLabels: showsEndpointLabels
                     )
                 }
             }
         }
     }
 
+    /// 历史列表缩略图：不渲染小地图，避免 56pt 里塞进路名、色块和两个端点，
+    /// 只用统一深色底 + 一条轨迹，让列表像一份被设计过的骑行档案。
+    private struct EncounterRouteGlyph: View {
+        let track: [CLLocationCoordinate2D]
+
+        private static let fallbackUnit: [CGPoint] = [
+            CGPoint(x: 0.10, y: 0.88),
+            CGPoint(x: 0.30, y: 0.78),
+            CGPoint(x: 0.44, y: 0.54),
+            CGPoint(x: 0.66, y: 0.44),
+            CGPoint(x: 0.90, y: 0.14)
+        ]
+
+        private var unitPoints: [CGPoint] {
+            let valid = track.filter { abs($0.latitude) <= 90 && abs($0.longitude) <= 180 }
+            guard valid.count >= 2 else { return Self.fallbackUnit }
+
+            let limit = 160
+            let step = max(Int(ceil(Double(valid.count) / Double(limit))), 1)
+            var sampled = stride(from: 0, to: valid.count, by: step).map { valid[$0] }
+            if let last = valid.last,
+               sampled.last.map({ $0.latitude == last.latitude && $0.longitude == last.longitude }) != true {
+                sampled.append(last)
+            }
+
+            let lats = sampled.map(\.latitude)
+            let lngs = sampled.map(\.longitude)
+            guard let minLat = lats.min(), let maxLat = lats.max(),
+                  let minLng = lngs.min(), let maxLng = lngs.max() else { return Self.fallbackUnit }
+
+            let latSpan = max(maxLat - minLat, 0.0001)
+            let lngSpan = max(maxLng - minLng, 0.0001)
+            let scale = 1 / max(latSpan, lngSpan)
+            let offsetX = (1 - lngSpan * scale) / 2
+            let offsetY = (1 - latSpan * scale) / 2
+
+            return sampled.map {
+                CGPoint(
+                    x: offsetX + ($0.longitude - minLng) * scale,
+                    y: offsetY + (maxLat - $0.latitude) * scale
+                )
+            }
+        }
+
+        var body: some View {
+            Canvas { context, size in
+                let shortest = min(size.width, size.height)
+                let inset = max(6, shortest * 0.16)
+                let rect = CGRect(
+                    x: inset,
+                    y: inset,
+                    width: max(size.width - inset * 2, 1),
+                    height: max(size.height - inset * 2, 1)
+                )
+                let points = unitPoints.map {
+                    CGPoint(x: rect.minX + $0.x * rect.width,
+                            y: rect.minY + $0.y * rect.height)
+                }
+                guard points.count >= 2, let first = points.first, let last = points.last else { return }
+
+                var path = Path()
+                path.move(to: first)
+                for point in points.dropFirst() { path.addLine(to: point) }
+                context.stroke(
+                    path,
+                    with: .color(Color.white.opacity(0.9)),
+                    style: StrokeStyle(lineWidth: 3.6, lineCap: .round, lineJoin: .round)
+                )
+                context.stroke(
+                    path,
+                    with: .color(Theme.textPrimary.opacity(0.88)),
+                    style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+                )
+
+                let startRadius: CGFloat = shortest < 60 ? 2.6 : 3
+                var startRing = Path()
+                startRing.addEllipse(in: CGRect(
+                    x: first.x - startRadius - 1.5,
+                    y: first.y - startRadius - 1.5,
+                    width: (startRadius + 1.5) * 2,
+                    height: (startRadius + 1.5) * 2
+                ))
+                context.fill(startRing, with: .color(.white))
+                var startDot = Path()
+                startDot.addEllipse(in: CGRect(
+                    x: first.x - startRadius,
+                    y: first.y - startRadius,
+                    width: startRadius * 2,
+                    height: startRadius * 2
+                ))
+                context.fill(startDot, with: .color(Color(red: 0.96, green: 0.21, blue: 0.31)))
+
+                var endRing = Path()
+                endRing.addEllipse(in: CGRect(x: last.x - 4, y: last.y - 4, width: 8, height: 8))
+                context.fill(endRing, with: .color(.white))
+                var endDot = Path()
+                endDot.addEllipse(in: CGRect(x: last.x - 2.2, y: last.y - 2.2, width: 4.4, height: 4.4))
+                context.fill(endDot, with: .color(Theme.textPrimary.opacity(0.78)))
+            }
+        }
+    }
+
     /// 把一条真实轨迹渲染成地图快照：底图 + 描边路线 + 起终点。
     /// 快照按「轨迹范围 + 尺寸」缓存，滚动时不会重复请求。
-    private enum RideMapSnapshot {
+    enum RideMapSnapshot {
         private static let cache = NSCache<NSString, UIImage>()
 
-        static func render(track: [CLLocationCoordinate2D], size: CGSize, people: [RideEncounterMoment] = []) async -> UIImage? {
+        static func render(
+            track: [CLLocationCoordinate2D],
+            size: CGSize,
+            people: [RideEncounterMoment] = [],
+            showsEndpointLabels: Bool = false
+        ) async -> UIImage? {
             guard track.count >= 2, size.width >= 24, size.height >= 24 else { return nil }
-            guard let first = track.first, let last = track.last else { return nil }
-            let peopleKey = people.map { "\($0.id)-\($0.direction.rawValue)" }.joined(separator: "|")
-            let key = "\(track.count)-\(first.latitude)-\(first.longitude)-\(last.latitude)-\(last.longitude)-\(Int(size.width))x\(Int(size.height))-\(peopleKey)" as NSString
+            var hasher = Hasher()
+            for coordinate in track {
+                hasher.combine(Int((coordinate.latitude * 100_000).rounded()))
+                hasher.combine(Int((coordinate.longitude * 100_000).rounded()))
+            }
+            let peopleKey = people.map {
+                "\($0.id)-\($0.direction.rawValue)-\($0.profile.avatar.rawValue)-"
+                    + "\(Int(($0.anchor * 10_000).rounded()))"
+            }.joined(separator: "|")
+            let key = "\(hasher.finalize())-\(track.count)-\(Int(size.width))x\(Int(size.height))-"
+                + "\(showsEndpointLabels)-\(peopleKey)" as NSString
             if let hit = cache.object(forKey: key) { return hit }
 
             let lats = track.map(\.latitude)
@@ -1453,17 +1732,21 @@ struct TeamRidersView: View {
                 latitude: (minLat + maxLat) / 2,
                 longitude: (minLng + maxLng) / 2
             )
-            // 轨迹占画面约 2/3，留出周边街区，才有「地图」的实感。
+            // 轨迹占画面约 3/4，留一点街区做地理参照，又不至于把路线缩成一条细缝。
             let span = MKCoordinateSpan(
-                latitudeDelta: max((maxLat - minLat) * 1.7, 0.008),
-                longitudeDelta: max((maxLng - minLng) * 1.7, 0.008)
+                latitudeDelta: max((maxLat - minLat) * 1.32, 0.008),
+                longitudeDelta: max((maxLng - minLng) * 1.32, 0.008)
             )
 
             let options = MKMapSnapshotter.Options()
             options.region = MKCoordinateRegion(center: center, span: span)
             options.size = size
-            options.scale = 2
-            options.mapType = .mutedStandard
+            // 3x 屏上用 2x 快照会被系统二次放大，路网和文字都会发糊。
+            options.scale = max(UIScreen.main.scale, 2)
+            options.mapType = .standard
+            // 浅色单色底图：页面是白的，深色块会把首屏压成一个洞。
+            // 去掉 POI、压掉彩色，只留路网和轨迹。
+            options.traitCollection = UITraitCollection(userInterfaceStyle: .light)
             options.showsBuildings = false
             options.pointOfInterestFilter = .excludingAll
 
@@ -1485,7 +1768,7 @@ struct TeamRidersView: View {
             let points = track.map { snapshot.point(for: $0) }
             let renderer = UIGraphicsImageRenderer(size: size)
             let image = renderer.image { _ in
-                snapshot.image.draw(in: CGRect(origin: .zero, size: size))
+                styledMap(snapshot.image).draw(in: CGRect(origin: .zero, size: size))
                 guard let start = points.first, let end = points.last else { return }
 
                 let path = UIBezierPath()
@@ -1494,20 +1777,56 @@ struct TeamRidersView: View {
                 path.lineCapStyle = .round
                 path.lineJoinStyle = .round
 
-                UIColor.white.withAlphaComponent(0.95).setStroke()
-                path.lineWidth = 7
+                let shortest = min(size.width, size.height)
+                let haloWidth: CGFloat = shortest < 100 ? 4.2 : 7
+                let lineWidth: CGFloat = shortest < 100 ? 1.8 : 2.8
+                UIColor.white.withAlphaComponent(0.92).setStroke()
+                path.lineWidth = haloWidth
                 path.stroke()
-                UIColor(red: 0x14 / 255, green: 0x15 / 255, blue: 0x1A / 255, alpha: 1).setStroke()
-                path.lineWidth = 3.4
+                UIColor(white: 0.08, alpha: 0.92).setStroke()
+                path.lineWidth = lineWidth
                 path.stroke()
 
-                drawEndpoint(start, label: "起", color: UIColor(red: 0x22 / 255, green: 0xC5 / 255, blue: 0x7E / 255, alpha: 1), in: size)
-                drawEndpoint(end, label: "终", color: UIColor(red: 0xEE / 255, green: 0x7A / 255, blue: 0x33 / 255, alpha: 1), in: size)
+                if showsEndpointLabels {
+                    drawEndpoint(start, label: "起", color: UIColor(red: 0x22 / 255, green: 0xC5 / 255, blue: 0x7E / 255, alpha: 1), in: size)
+                    drawEndpoint(end, label: "终", color: UIColor(red: 0xEE / 255, green: 0x7A / 255, blue: 0x33 / 255, alpha: 1), in: size)
+                } else {
+                    drawEndpointDot(
+                        start,
+                        color: UIColor(red: 0.98, green: 0.16, blue: 0.32, alpha: 1),
+                        radius: 4.2,
+                        ringColor: .white
+                    )
+                    drawEndpointDot(
+                        end,
+                        color: UIColor(white: 0.08, alpha: 1),
+                        radius: 3.8,
+                        ringColor: .white
+                    )
+                }
 
                 drawPeople(people, points: points, in: size)
             }
             cache.setObject(image, forKey: key)
             return image
+        }
+
+        private static let ciContext = CIContext(options: nil)
+
+        /// 底图只做轻度去饱和：保留路名、路网和街区肌理，
+        /// 但把公园绿、水域蓝压到几乎察觉不到。之前整张单色化再拉对比，
+        /// 路网被洗成一片雾，反而失去了“真实地图”的信息量。
+        private static func styledMap(_ image: UIImage) -> UIImage {
+            guard let cgImage = image.cgImage,
+                  let filter = CIFilter(name: "CIColorControls") else { return image }
+            let input = CIImage(cgImage: cgImage)
+            filter.setValue(input, forKey: kCIInputImageKey)
+            filter.setValue(0.36, forKey: kCIInputSaturationKey)
+            filter.setValue(0.0, forKey: kCIInputBrightnessKey)
+            filter.setValue(1.05, forKey: kCIInputContrastKey)
+            guard let output = filter.outputImage,
+                  let styled = ciContext.createCGImage(output, from: input.extent) else { return image }
+            return UIImage(cgImage: styled, scale: image.scale, orientation: .up)
         }
 
         /// 相遇者头像：贴在真实轨迹的位置上，同向放轨迹上方、对向放下方。
@@ -1552,38 +1871,15 @@ struct TeamRidersView: View {
             }
         }
 
-        /// 匿名头像：预设渐变底 + 白色符号，外加白描边让它在任意地图底色上都清楚。
+        /// 匿名头像：拟人化骑手肖像，外加白描边让它在任意地图底色上都清楚。
         private static func drawAvatar(_ style: RiderAvatarStyle, at center: CGPoint, diameter: CGFloat) {
             let outer = CGRect(x: center.x - diameter / 2, y: center.y - diameter / 2, width: diameter, height: diameter)
-            let ring = UIBezierPath(ovalIn: outer)
             UIColor.white.setFill()
-            ring.fill()
+            UIBezierPath(ovalIn: outer).fill()
 
-            let innerSide = diameter - 3
-            let innerRect = CGRect(x: center.x - innerSide / 2, y: center.y - innerSide / 2, width: innerSide, height: innerSide)
-            let inner = UIBezierPath(ovalIn: innerRect)
-            inner.addClip()
-            let colors = style.gradient.map { UIColor($0) }
-            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                         colors: colors.map(\.cgColor) as CFArray,
-                                         locations: [0, 1]) {
-                UIGraphicsGetCurrentContext()?.drawLinearGradient(
-                    gradient,
-                    start: CGPoint(x: innerRect.minX, y: innerRect.minY),
-                    end: CGPoint(x: innerRect.maxX, y: innerRect.maxY),
-                    options: []
-                )
-            } else {
-                (colors.first ?? UIColor.gray).setFill()
-                inner.fill()
-            }
-            UIGraphicsGetCurrentContext()?.resetClip()
-
-            let config = UIImage.SymbolConfiguration(pointSize: diameter * 0.42, weight: .semibold)
-            if let symbol = UIImage(systemName: style.symbol, withConfiguration: config)?
-                .withTintColor(UIColor.white.withAlphaComponent(0.94), renderingMode: .alwaysOriginal) {
-                symbol.draw(at: CGPoint(x: center.x - symbol.size.width / 2, y: center.y - symbol.size.height / 2))
-            }
+            let inner = diameter - 3
+            let portrait = RiderPortraitRenderer.image(for: style, diameter: inner)
+            portrait.draw(in: CGRect(x: center.x - inner / 2, y: center.y - inner / 2, width: inner, height: inner))
         }
 
         /// 起终点标：锚点小圆 + 一段细杆 + 圆形文字徽标，和参考行程卡一致。
@@ -1636,177 +1932,634 @@ struct TeamRidersView: View {
                 withAttributes: attributes
             )
         }
+
+        /// 缩略图和沉浸地图只留两个干净的小圆点，避免气泡把路线盖住。
+        private static func drawEndpointDot(
+            _ point: CGPoint,
+            color: UIColor,
+            radius: CGFloat,
+            ringColor: UIColor = .white
+        ) {
+            let outer = UIBezierPath(ovalIn: CGRect(
+                x: point.x - radius - 2,
+                y: point.y - radius - 2,
+                width: (radius + 2) * 2,
+                height: (radius + 2) * 2
+            ))
+            ringColor.setFill()
+            outer.fill()
+
+            let innerRadius = radius - 1.5
+            let inner = UIBezierPath(ovalIn: CGRect(
+                x: point.x - innerRadius,
+                y: point.y - innerRadius,
+                width: innerRadius * 2,
+                height: innerRadius * 2
+            ))
+            color.setFill()
+            inner.fill()
+        }
     }
 
-    /// 最近一次骑行的回顾入口。参考行程结束卡的层级：
-    /// 先交代「哪一趟、多远、多久」，再给真实轨迹，最后落到这次遇到的人。
-    /// 不展示实时位置、出发地或任何联系方式。
-    private func latestEncounterCard(_ latest: LatestEncounterRide) -> some View {
+    /// 最近一次骑行：用一张完整的行程卡承载沉浸地图和行程信息。
+    /// 地图不再整屏压下来，白底信息条把「路线」和「查看」动作分开，
+    /// 既保留地图的沉浸感，也让首屏有呼吸。
+    private func latestEncounterHero(_ latest: LatestEncounterRide, compact: Bool) -> some View {
+        let mapHeight: CGFloat = compact ? 196 : 224
         let moments = RideEncounterFactory.moments(route: latest.route, summary: latest.summary)
-        let startedAt = RideEncounterFactory.startedAt(summary: latest.summary)
-        let durationS = RideEncounterFactory.durationSeconds(route: latest.route, summary: latest.summary)
-        let durationMinutes = max(1, durationS / 60)
-        let endedAt = startedAt.addingTimeInterval(TimeInterval(durationS))
-        let distanceM = latest.summary.record?.distanceM ?? latest.route.distanceM
-        let distanceKmText = distanceM > 0
-            ? String(format: "%.1f", Double(distanceM) / 1_000)
-            : nil
-        let dateText = RideEncounterFormat.dayLine(startedAt)
-            .components(separatedBy: " · ")
-            .first ?? RideEncounterFormat.dayLine(startedAt)
-        let routeStartName = latest.route.startName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let startName = (routeStartName?.isEmpty == false ? routeStartName : nil) ?? "起点"
-        let routeEndName = latest.route.endName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let endName = (routeEndName?.isEmpty == false ? routeEndName : nil) ?? "终点"
         let people = moments.sorted { $0.minutesIntoRide < $1.minutesIntoRide }
-        let metricFont = Font.system(size: 15, weight: .medium)
-        let metricNumberFont = Font.system(size: 15, weight: .bold)
+        let mapPeople = Array(people.prefix(8))
+        let startedAt = RideEncounterFactory.startedAt(summary: latest.summary)
+        let dateText = RideEncounterFormat.dateLine(startedAt)
+            + " " + RideEncounterFormat.clock(startedAt)
 
-        func durationMetric(_ minutes: Int) -> Text {
-            let attached = Text("分钟").font(metricFont)
-            if minutes < 60 {
-                return Text("\(minutes)").font(metricNumberFont) + attached
-            }
-            let hours = minutes / 60
-            let rest = minutes % 60
-            let hourText = Text("\(hours)").font(metricNumberFont) + Text("小时").font(metricFont)
-            return rest == 0
-                ? hourText
-                : hourText + Text("\(rest)").font(metricNumberFont) + attached
-        }
+        return VStack(alignment: .leading, spacing: 10) {
+            encounterSectionHeading("最近一次骑行")
 
-        return Button {
-            Haptics.selection()
-            openedEncounter = latest
-        } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                // 地图是这个卡片的视觉主体：先用真实轨迹交代「从哪骑到哪」，
-                // 再落到这次的数据和遇到的人。
-                LatestEncounterTrackThumb(track: latest.summary.track, people: people)
-                    .frame(height: 168)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(alignment: .bottomLeading) {
-                        Text("\(dateText) · 已结束")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Theme.textPrimary)
-                            .padding(.horizontal, 9)
-                            .frame(height: 24)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .overlay(Capsule().stroke(Color.white.opacity(0.7), lineWidth: 0.5))
-                            .padding(12)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 12)
+            Button {
+                openEncounter(latest)
+            } label: {
+                VStack(spacing: 0) {
+                    LatestEncounterTrackThumb(
+                        track: latest.summary.track,
+                        people: mapPeople,
+                        showsPeople: true
+                    )
+                    .frame(maxWidth: .infinity)
+                    .frame(height: mapHeight)
 
-                VStack(alignment: .leading, spacing: 0) {
-                    // 参考行程结束卡：路线名 | 全程里程 | 用时，同一条基线排开。
-                    HStack(alignment: .center, spacing: 9) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(dateText)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .tracking(0.2)
+                            .foregroundStyle(Theme.textTertiary)
+                            .lineLimit(1)
+
                         Text(latest.route.name)
-                            .font(.system(size: 18, weight: .bold))
+                            .font(.system(size: compact ? 22 : 24, weight: .semibold))
+                            .tracking(-0.4)
                             .foregroundStyle(Theme.textPrimary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.72)
-                            .layoutPriority(1)
 
-                        if let distanceKmText {
-                            Rectangle()
-                                .fill(Theme.separator)
-                                .frame(width: 1, height: 12)
-
-                            (Text("全程").font(metricFont)
-                             + Text(distanceKmText).font(metricNumberFont)
-                             + Text("公里").font(metricFont))
-                                .foregroundStyle(Theme.textPrimary)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-
-                        Rectangle()
-                            .fill(Theme.separator)
-                            .frame(width: 1, height: 12)
-
-                        durationMetric(durationMinutes)
-                            .foregroundStyle(Theme.textPrimary)
+                        Text("\(encounterDistanceText(latest, compact: false))  \(encounterDurationText(latest))")
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(Theme.textSecondary)
                             .lineLimit(1)
-                            .fixedSize()
-
-                        Spacer(minLength: 0)
                     }
-                    .padding(.top, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 15)
+                    .padding(.bottom, 6)
 
-                    // 出发 / 到达：绿点与橙点沿用地图上的起终点语义。
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack(spacing: 7) {
-                            Circle()
-                                .fill(Theme.success)
-                                .frame(width: 7, height: 7)
-                            Text(RideEncounterFormat.clock(startedAt))
-                                .font(.system(size: 13, weight: .semibold))
+                    HStack(spacing: 10) {
+                        if people.isEmpty {
+                            Text("这次骑行没有记录到相遇")
+                                .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(Theme.textSecondary)
-                            Text(startName)
+                                .lineLimit(1)
+                        } else {
+                            EncounterAvatarStack(people: people, size: 22, maxCount: 3)
+
+                            Text("遇到 \(people.count) 位骑友")
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(Theme.textPrimary)
                                 .lineLimit(1)
                         }
-                        HStack(spacing: 7) {
-                            Circle()
-                                .fill(Color(red: 0xEE / 255, green: 0x7A / 255, blue: 0x33 / 255))
-                                .frame(width: 7, height: 7)
-                            Text(RideEncounterFormat.clock(endedAt))
+
+                        Spacer(minLength: 8)
+
+                        HStack(spacing: 4) {
+                            Text("回顾")
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Theme.textSecondary)
-                            Text(endName)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(Theme.textPrimary)
-                                .lineLimit(1)
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 9, weight: .bold))
                         }
+                        .foregroundStyle(Theme.textPrimary)
+                        .padding(.horizontal, 14)
+                        .frame(height: 34)
+                        .background(Capsule().fill(Theme.lightField))
                     }
-                    .padding(.top, 10)
-
-                    Rectangle()
-                        .fill(Theme.hairline)
-                        .frame(height: 1)
-                        .padding(.top, 14)
-
-                    HStack(spacing: 8) {
-                        Text(people.isEmpty
-                             ? "这次骑行没有遇到擦肩而过的人"
-                             : "途中遇到 \(people.count) 个擦肩而过的人")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(people.isEmpty ? Theme.textSecondary : Theme.textPrimary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-
-                        Spacer(minLength: 4)
-
-                        if !people.isEmpty {
-                            Text("点击查看")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(Theme.textSecondary)
-                        }
-                    }
-                    .padding(.top, 12)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 6)
+                    .padding(.bottom, 16)
+                    .background(Color.white)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .padding(.bottom, 16)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+                        .stroke(Theme.cardStroke, lineWidth: 1)
+                }
+                .contentShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .buttonStyle(CardPressStyle(scale: 0.985))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                people.isEmpty
+                    ? "最近一次骑行：\(latest.route.name)，没有记录到相遇"
+                    : "最近一次骑行：\(latest.route.name)，途中遇到 \(people.count) 位骑友"
+            )
+            .accessibilityHint("打开这次骑行的相遇回顾")
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private func encounterSectionHeading(_ title: String, trailing: String? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.textTertiary)
+
+            Spacer(minLength: 8)
+
+            if let trailing {
+                Text(trailing)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+        }
+        .padding(.horizontal, 2)
+    }
+
+    /// 历史骑行按 Base list item 组织：白底列表、统一 44pt 轨迹封面、
+    /// 标题 / 摘要两行、右侧时间与展开箭头。列表内部不画分隔线，
+    /// 靠封面和行高建立节奏，避免整页被切成一条条横线。
+    private func earlierEncounterSection(
+        _ rides: [LatestEncounterRide],
+        compact: Bool = false,
+        padded: Bool = true
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            encounterSectionHeading("历史轨迹", trailing: "\(rides.count) 次")
+                .padding(.horizontal, padded ? 20 : 0)
+
+            VStack(spacing: 0) {
+                ForEach(rides) { ride in
+                    earlierEncounterRow(ride, compact: compact)
+                }
+            }
             .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                     .stroke(Theme.cardStroke, lineWidth: 1)
             }
-            .shadow(color: Color.black.opacity(0.05), radius: 14, x: 0, y: 6)
-            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .padding(.horizontal, padded ? 20 : 0)
         }
-        .buttonStyle(CardPressStyle(scale: 0.985))
-        .accessibilityLabel(
-            people.isEmpty
-                ? "上次骑行已结束：\(latest.route.name)，没有记录到相遇"
-                : "上次骑行已结束：\(latest.route.name)，途中遇见 \(people.count) 位骑友"
-        )
+        .padding(.top, 10)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    /// 打过招呼的人：窄列放在历史轨迹右侧，像一份只读的「遇见记录」。
+    /// 不提供聊天入口，点头像仍然进入匿名主页。
+    private var greetingRail: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 5) {
+                Text("已打招呼")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.textTertiary)
+                Text("\(greetings.count)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.textTertiary.opacity(0.8))
+                Spacer(minLength: 0)
+
+                if greetings.count > 3 {
+                    Button {
+                        Haptics.selection()
+                        greetingSheetOpen = true
+                    } label: {
+                        HStack(spacing: 2) {
+                            Text("全部")
+                                .font(.system(size: 10, weight: .semibold))
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 7, weight: .bold))
+                        }
+                        .foregroundStyle(Theme.textTertiary)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            VStack(spacing: 0) {
+                // 与左侧历史轨迹并排时，一行历史约等于三行招呼记录。
+                // 首屏只放三个，保证「查看全部」不会被悬浮 Tab 栏压住。
+                ForEach(Array(greetings.prefix(3))) { record in
+                    Button {
+                        Haptics.selection()
+                        selectedRider = record.profile
+                    } label: {
+                        greetingRailRow(record)
+                    }
+                    .buttonStyle(RowPressStyle())
+                }
+            }
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+                    .stroke(Theme.cardStroke, lineWidth: 1)
+            }
+        }
+        .frame(width: 104, alignment: .topLeading)
+        .padding(.top, 10)
+    }
+
+    private func greetingRailRow(_ record: RiderGreetingRecord) -> some View {
+        HStack(spacing: 8) {
+            RiderAvatarView(profile: record.profile, size: 30)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(record.profile.displayName)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+
+                Text("已打招呼")
+                    .font(.system(size: 9.5, weight: .regular))
+                    .foregroundStyle(Theme.textTertiary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
+    }
+
+    private var encounterUtilityRow: some View {
+        HStack(spacing: 8) {
+            Button {
+                Haptics.selection()
+                anonymousSettingsOpen = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "eye.slash")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("匿名设置")
+                        .font(.system(size: 12.5, weight: .medium))
+                }
+                .foregroundStyle(Theme.textSecondary)
+                .padding(.horizontal, 13)
+                .frame(height: 38)
+                .background(
+                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                        .fill(Theme.bandBackground)
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("参与附近汇总、对向提醒与我的匿名主页")
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var reactionSheet: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                reactionSection
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, 28)
+            }
+            .background(Color.white)
+            .navigationTitle("关注与点赞")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { reactionSheetOpen = false }
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                }
+            }
+        }
+    }
+
+    private var greetingSheet: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    ForEach(greetings) { record in
+                        Button {
+                            Haptics.selection()
+                            greetingSheetOpen = false
+                            selectedRider = record.profile
+                        } label: {
+                            HStack(spacing: 12) {
+                                RiderAvatarView(profile: record.profile, size: 40)
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(record.profile.displayName)
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(Theme.textPrimary)
+                                        .lineLimit(1)
+                                    Text("已打过招呼")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Theme.textTertiary)
+                                }
+
+                                Spacer(minLength: 8)
+
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(Theme.textTertiary.opacity(0.7))
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 64)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(RowPressStyle())
+                    }
+                }
+                .background(Color.white)
+                .padding(20)
+            }
+            .background(Color.white)
+            .navigationTitle("已打招呼")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { greetingSheetOpen = false }
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                }
+            }
+        }
+    }
+
+    private func earlierEncounterRow(
+        _ ride: LatestEncounterRide,
+        compact: Bool = false
+    ) -> some View {
+        let moments = RideEncounterFactory.moments(route: ride.route, summary: ride.summary)
+        let startedAt = RideEncounterFactory.startedAt(summary: ride.summary)
+        let isExpanded = expandedEncounterID == ride.id
+
+        return VStack(spacing: 0) {
+            Button {
+                toggleEncounterRow(ride)
+            } label: {
+                HStack(spacing: compact ? 10 : 13) {
+                    encounterRideTile(ride, size: compact ? 38 : 44)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(ride.route.name)
+                            .font(.system(size: compact ? 14 : 15.5, weight: .semibold))
+                            .tracking(-0.15)
+                            .foregroundStyle(Theme.textPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+
+                        Text(encounterRowSubtitle(ride, peopleCount: moments.count))
+                            .font(.system(size: compact ? 11 : 12.5, weight: .regular))
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+
+                        if compact {
+                            Text(encounterTimeLabel(startedAt))
+                                .font(.system(size: 10.5, weight: .regular))
+                                .foregroundStyle(Theme.textTertiary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if !compact {
+                        HStack(spacing: 7) {
+                            Text(encounterTimeLabel(startedAt))
+                                .font(.system(size: 12, weight: .regular))
+                                .foregroundStyle(Theme.textTertiary)
+                                .lineLimit(1)
+
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Theme.textTertiary.opacity(0.72))
+                                .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                        }
+                    } else {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Theme.textTertiary)
+                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                    }
+                }
+                .padding(.horizontal, compact ? 12 : 16)
+                .padding(.vertical, compact ? 10 : 0)
+                .frame(minHeight: compact ? 60 : 68)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(RowPressStyle())
+
+            if isExpanded {
+                earlierEncounterDetail(ride, people: moments.sorted { $0.minutesIntoRide < $1.minutesIntoRide })
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .id(ride.id)
+    }
+
+    private func encounterRideTile(_ ride: LatestEncounterRide, size: CGFloat = 44) -> some View {
+        LatestEncounterTrackThumb(track: ride.summary.track, showsPeople: false)
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                    .stroke(Theme.cardStroke, lineWidth: 1)
+            }
+            .accessibilityHidden(true)
+    }
+
+    /// 历史行展开：先给真实轨迹，再给一条行程摘要，
+    /// 最后落到「查看回顾」。整块仍属于列表行，不另起一张悬浮卡片。
+    @ViewBuilder
+    private func earlierEncounterDetail(
+        _ ride: LatestEncounterRide,
+        people: [RideEncounterMoment]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ZStack {
+                if ride.summary.track.count >= 2 {
+                    LatestEncounterTrackThumb(track: ride.summary.track, people: people)
+                } else if loadingTrackRideID == ride.id {
+                    Theme.background
+                    ProgressView()
+                        .tint(Theme.textSecondary)
+                } else {
+                    Theme.background
+                    VStack(spacing: 6) {
+                        Image(systemName: "map")
+                            .font(.system(size: 20, weight: .medium))
+                        Text("轨迹暂时无法加载")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundStyle(Theme.textTertiary)
+                }
+            }
+            .frame(height: 152)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                    .stroke(Theme.cardStroke, lineWidth: 1)
+            }
+
+            HStack(spacing: 10) {
+                Text(encounterDistanceText(ride, compact: true))
+                Text(encounterDurationText(ride))
+                if !people.isEmpty {
+                    Text("遇到 \(people.count) 人")
+                }
+            }
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(Theme.textSecondary)
+            .lineLimit(1)
+
+            if !people.isEmpty {
+                HStack(spacing: 9) {
+                    EncounterAvatarStack(people: people, size: 22, maxCount: 4)
+                    Text("和这些骑友在同一条路上")
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Button {
+                openEncounter(ride)
+            } label: {
+                HStack(spacing: 8) {
+                    Text(loadingTrackRideID == ride.id ? "正在加载回顾" : "查看相遇回顾")
+                        .font(.system(size: 14, weight: .semibold))
+                    Spacer(minLength: 0)
+                    if loadingTrackRideID == ride.id {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(Theme.textPrimary)
+                    } else {
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 10, weight: .bold))
+                    }
+                }
+                .foregroundStyle(Theme.textPrimary)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity)
+                .frame(height: 48)
+                .background(
+                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                        .fill(Theme.lightField)
+                )
+            }
+            .buttonStyle(CardPressStyle(scale: 0.99))
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 2)
+        .padding(.bottom, 16)
+    }
+
+    private func toggleEncounterRow(_ ride: LatestEncounterRide) {
+        Haptics.selection()
+        let willExpand = expandedEncounterID != ride.id
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+            expandedEncounterID = willExpand ? ride.id : nil
+        }
+        guard willExpand, ride.summary.track.count < 2, loadingTrackRideID == nil else { return }
+        loadTrackIfNeeded(for: ride)
+    }
+
+    private func openEncounter(_ ride: LatestEncounterRide) {
+        Haptics.selection()
+        if ride.summary.track.count >= 2 {
+            openedEncounter = ride
+            return
+        }
+        guard loadingTrackRideID == nil else { return }
+        loadingTrackRideID = ride.id
+        Task {
+            let track = await RideEncounterHistoryLoader.loadTrack(client: auth.client, rideId: ride.id)
+            loadingTrackRideID = nil
+            guard !track.isEmpty else { return }
+            let updated = ride.withTrack(track)
+            applyTrack(track, to: ride.id)
+            openedEncounter = updated
+        }
+    }
+
+    private func loadTrackIfNeeded(for ride: LatestEncounterRide) {
+        guard ride.summary.track.count < 2, loadingTrackRideID == nil else { return }
+        loadingTrackRideID = ride.id
+        Task {
+            let track = await RideEncounterHistoryLoader.loadTrack(client: auth.client, rideId: ride.id)
+            loadingTrackRideID = nil
+            guard !track.isEmpty else { return }
+            applyTrack(track, to: ride.id)
+        }
+    }
+
+    private func applyTrack(_ track: [CLLocationCoordinate2D], to rideId: UUID) {
+        guard let index = recentEncounters.firstIndex(where: { $0.id == rideId }) else { return }
+        recentEncounters[index] = recentEncounters[index].withTrack(track)
+    }
+
+    private func encounterDistanceText(_ ride: LatestEncounterRide, compact: Bool) -> String {
+        let meters = max(0, ride.summary.record?.distanceM ?? ride.route.distanceM)
+        if meters >= 1_000 {
+            let km = String(format: "%.1f", Double(meters) / 1_000)
+            return compact ? "\(km) km" : "\(km) 公里"
+        }
+        return "\(meters) 米"
+    }
+
+    private func encounterDurationText(_ ride: LatestEncounterRide) -> String {
+        let seconds = RideEncounterFactory.durationSeconds(route: ride.route, summary: ride.summary)
+        let minutes = max(1, seconds / 60)
+        if minutes >= 60 {
+            let hours = minutes / 60
+            let rest = minutes % 60
+            return rest == 0 ? "\(hours) 小时" : "\(hours) 小时 \(rest) 分"
+        }
+        return "\(minutes) 分钟"
+    }
+
+    private func encounterRowSubtitle(_ ride: LatestEncounterRide, peopleCount: Int) -> String {
+        let encounter = peopleCount == 0 ? "无相遇" : "\(peopleCount) 人"
+        return "\(encounterDistanceText(ride, compact: true))  \(encounterDurationText(ride))  \(encounter)"
+    }
+
+    /// 消息列表右侧的时间：今天只给时分，昨天给「昨天」，同年给月/日。
+    private func encounterTimeLabel(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return RideEncounterFormat.clock(date) }
+        if calendar.isDateInYesterday(date) { return "昨天" }
+
+        let start = calendar.startOfDay(for: date)
+        let today = calendar.startOfDay(for: Date())
+        let days = calendar.dateComponents([.day], from: start, to: today).day ?? 0
+        if days > 1, days < 7 {
+            let weekday = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][
+                max(0, min(6, calendar.component(.weekday, from: date) - 1))
+            ]
+            return weekday
+        }
+
+        let components = calendar.dateComponents([.year, .month, .day], from: date)
+        let currentYear = calendar.component(.year, from: Date())
+        let month = components.month ?? 1
+        let day = components.day ?? 1
+        if components.year == currentYear { return "\(month)/\(day)" }
+        return "\(components.year ?? currentYear)/\(month)/\(day)"
+    }
+
+    private func encounterTileColors(routeId: Int) -> [Color] {
+        let palettes: [[Color]] = [
+            [Color(red: 0.10, green: 0.14, blue: 0.17), Color(red: 0.25, green: 0.32, blue: 0.35)],
+            [Color(red: 0.06, green: 0.20, blue: 0.18), Color(red: 0.10, green: 0.42, blue: 0.34)],
+            [Color(red: 0.24, green: 0.20, blue: 0.16), Color(red: 0.44, green: 0.34, blue: 0.23)],
+            [Color(red: 0.14, green: 0.14, blue: 0.22), Color(red: 0.31, green: 0.30, blue: 0.44)]
+        ]
+        return palettes[abs(routeId) % palettes.count]
     }
 
     /// 对向页的主线不是「找人」，而是让用户判断这条路线此刻是否值得出发。
@@ -1832,7 +2585,7 @@ struct TeamRidersView: View {
                         .foregroundStyle(Theme.textSecondary)
                         .frame(width: 44, height: 44)
                         .background(Theme.lightField)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                     VStack(alignment: .leading, spacing: 3) {
                         Text("还没有可选择路线")
                             .font(.system(size: 15, weight: .semibold))
@@ -1854,9 +2607,9 @@ struct TeamRidersView: View {
                 }
                 .padding(14)
                 .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                         .stroke(Theme.cardStroke, lineWidth: 1)
                 }
             }
@@ -1874,9 +2627,9 @@ struct TeamRidersView: View {
             }
         }
         .background(Color.white)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                 .stroke(Theme.cardStroke, lineWidth: 1)
         }
     }
@@ -1911,7 +2664,7 @@ struct TeamRidersView: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Theme.textPrimary)
                     .frame(width: 46, height: 46)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.background))
+                    .background(RoundedRectangle(cornerRadius: Radius.md, style: .continuous).fill(Theme.background))
 
                 VStack(alignment: .leading, spacing: 4) {
                     NavigationLink {
@@ -1922,7 +2675,7 @@ struct TeamRidersView: View {
                                 .font(.system(size: 16.5, weight: .semibold))
                                 .foregroundStyle(Theme.textPrimary)
                             if item.route.distanceM > 0 {
-                                Text("· " + String(format: "%.1f km", Double(item.route.distanceM) / 1_000))
+                                Text(String(format: "%.1f km", Double(item.route.distanceM) / 1_000))
                                     .font(.system(size: 14, weight: .medium))
                                     .foregroundStyle(Theme.textTertiary)
                             }
@@ -1957,9 +2710,9 @@ struct TeamRidersView: View {
                 reservesBottomArea: false
             )
             .frame(height: compact ? 112 : 148)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                     .stroke(Theme.cardStroke, lineWidth: 1)
             }
             .padding(.horizontal, 12)
@@ -1968,7 +2721,7 @@ struct TeamRidersView: View {
             routePulseRow
                 .padding(.horizontal, 4)
                 .background(Theme.background)
-                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                 .padding(.horizontal, 12)
                 .padding(.top, 12)
 
@@ -1982,9 +2735,9 @@ struct TeamRidersView: View {
             }
         }
         .background(Color.white)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                 .stroke(Theme.cardStroke, lineWidth: 1)
         }
     }
@@ -2010,7 +2763,7 @@ struct TeamRidersView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 44)
             .background(joined ? Theme.background : Color.black)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         }
         .buttonStyle(SolidPressStyle())
         .accessibilityHint("把这条路线带到出发页")
@@ -2083,7 +2836,7 @@ struct TeamRidersView: View {
         if route.elevationM > 0 {
             parts.append("爬升 \(route.elevationM) m")
         }
-        return parts.isEmpty ? "自由骑行" : parts.joined(separator: "  ·  ")
+        return parts.isEmpty ? "自由骑行" : parts.joined(separator: "  ")
     }
 
     private var heroCompanionText: String {
@@ -2236,7 +2989,7 @@ struct TeamRidersView: View {
                 }
             }
 
-            Text("按骑行状态挑选 · 每次 3 位")
+            Text("按骑行状态挑选，每次 3 位")
                 .font(.system(size: 10.5))
                 .foregroundStyle(Theme.textTertiary)
                 .padding(.horizontal, 2)
@@ -2296,7 +3049,7 @@ struct TeamRidersView: View {
         let state = RiderRouteStatus.of(rider)
         let subtitle = rider.style.title == rider.vehicleType
             ? rider.style.title
-            : "\(rider.style.title) · \(rider.vehicleType)"
+            : "\(rider.style.title)  \(rider.vehicleType)"
         return HStack(spacing: 11) {
             RiderAvatarView(profile: rider, size: 38)
                 .overlay(alignment: .bottomTrailing) {
@@ -2440,7 +3193,7 @@ struct TeamRidersView: View {
         }
         .padding(.vertical, 10)
         .background(Theme.lightField)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -2538,19 +3291,15 @@ struct TeamRidersView: View {
     /// 隐私开关与会车提醒没有消失，收进右上角的「匿名设置」。
     private var reactionSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 Text("关注与点赞")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Theme.textPrimary)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.textTertiary)
 
                 if !reactionEntries.isEmpty {
                     Text("\(reactionEntries.count)")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Theme.textSecondary)
-                        .padding(.horizontal, 6)
-                        .frame(height: 18)
-                        .background(Theme.lightField)
-                        .clipShape(Capsule())
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.textTertiary)
                 }
 
                 Spacer(minLength: 8)
@@ -2559,14 +3308,20 @@ struct TeamRidersView: View {
                     Haptics.selection()
                     anonymousSettingsOpen = true
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: "eye.slash")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 11, weight: .semibold))
                         Text("匿名设置")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 13, weight: .medium))
                     }
                     .foregroundStyle(Theme.textSecondary)
-                    .frame(minHeight: 28)
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .background(
+                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                            .fill(Theme.bandBackground)
+                    )
+                    .frame(minHeight: 48)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -2575,80 +3330,98 @@ struct TeamRidersView: View {
             .padding(.horizontal, 2)
 
             if !reactionEntries.isEmpty {
-                reactionFilterBar
+                reactionFilterBar()
             }
 
             if filteredReactions.isEmpty {
-                reactionEmptyCard
+                reactionEmptyCard()
             } else {
                 VStack(spacing: 0) {
-                    ForEach(Array(filteredReactions.enumerated()), id: \.element.id) { index, entry in
+                    ForEach(filteredReactions) { entry in
                         reactionRow(entry)
-                        if index < filteredReactions.count - 1 {
-                            Rectangle()
-                                .fill(Theme.separator)
-                                .frame(height: 1)
-                                .padding(.leading, 72)
-                        }
                     }
                 }
                 .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                         .stroke(Theme.cardStroke, lineWidth: 1)
                 }
             }
         }
     }
 
-    private var reactionFilterBar: some View {
-        HStack(spacing: 8) {
+    private func reactionFilterBar(bordered: Bool = true) -> some View {
+        HStack(spacing: bordered ? 0 : 8) {
             ForEach(ReactionFilter.allCases) { filter in
                 let selected = reactionFilter == filter
                 Button {
                     Haptics.selection()
-                    withAnimation(.easeOut(duration: 0.16)) {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
                         reactionFilter = filter
                     }
                 } label: {
                     HStack(spacing: 5) {
                         Text(filter.title)
                         Text("\(reactionCount(for: filter))")
-                            .foregroundStyle(selected ? Color.white.opacity(0.62) : Theme.textTertiary)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(selected ? Theme.textSecondary : Theme.textTertiary)
                     }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(selected ? Color.white : Theme.textSecondary)
-                    .padding(.horizontal, 12)
-                    .frame(height: 30)
-                    .background(
-                        Capsule().fill(selected ? Theme.textPrimary : Theme.lightField)
-                    )
+                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Theme.textPrimary : Theme.textTertiary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .background {
+                        if selected {
+                            RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                .fill(bordered ? Color.white : Theme.bandBackground)
+                                .overlay {
+                                    if bordered {
+                                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                            .stroke(Theme.cardStroke, lineWidth: 1)
+                                    }
+                                }
+                        }
+                    }
+                    .frame(height: 48)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(filter.title) \(reactionCount(for: filter)) 人")
             }
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 2)
+        .padding(.horizontal, bordered ? 4 : 0)
+        .background {
+            if bordered {
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                    .fill(Theme.bandBackground)
+            }
+        }
+        .overlay {
+            if bordered {
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                    .stroke(Theme.cardStroke, lineWidth: 1)
+            }
+        }
     }
 
-    private func reactionRow(_ entry: RiderReactionEntry) -> some View {
-        HStack(spacing: 8) {
+    private func reactionRow(_ entry: RiderReactionEntry, bordered: Bool = true) -> some View {
+        ZStack(alignment: .trailing) {
             Button {
                 Haptics.selection()
                 selectedRider = entry.profile
             } label: {
                 HStack(spacing: 12) {
-                    RiderAvatarView(profile: entry.profile, size: 48)
+                    RiderAvatarView(profile: entry.profile, size: 44)
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text(entry.profile.displayName)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 15.5, weight: .semibold))
+                            .tracking(-0.15)
                             .foregroundStyle(Theme.textPrimary)
                             .lineLimit(1)
                         Text(entry.subtitle)
-                            .font(.system(size: 12))
+                            .font(.system(size: 12.5, weight: .regular))
                             .foregroundStyle(Theme.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -2656,16 +3429,19 @@ struct TeamRidersView: View {
 
                     Spacer(minLength: 0)
                 }
-                .padding(.leading, 14)
-                .padding(.vertical, 13)
+                .padding(.leading, 16)
+                .padding(.trailing, 96)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(RowPressStyle())
             .accessibilityLabel("查看 \(entry.profile.displayName) 的匿名主页")
 
-            reactionActionPill(entry)
-                .padding(.trailing, 14)
+            reactionRowAction(entry, bordered: bordered)
+                .padding(.trailing, 16)
         }
+        .frame(minHeight: 72)
         .contextMenu {
             if entry.followedAt != nil {
                 Button {
@@ -2684,32 +3460,34 @@ struct TeamRidersView: View {
         }
     }
 
-    /// 状态与操作合成一颗胶囊，避免右侧再挤第二个按钮。
-    /// 关注优先：同时关注和点赞过，只出现「取消关注」。
-    private func reactionActionPill(_ entry: RiderReactionEntry) -> some View {
-        HStack(spacing: 0) {
+    /// Base list item：右侧固定 80pt 控制列，状态 11pt、动作 36pt 高，
+    /// 但点击区域至少 48pt。关注与点赞同时存在时只显示「已关注」。
+    private func reactionRowAction(_ entry: RiderReactionEntry, bordered: Bool = true) -> some View {
+        VStack(alignment: .trailing, spacing: 2) {
             if entry.followedAt != nil {
                 HStack(spacing: 3) {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Theme.successText)
                     Text("已关注")
                         .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.textTertiary)
                 }
-                .foregroundStyle(Theme.successText)
-                .padding(.horizontal, 8)
-
-                Rectangle()
-                    .fill(Color.white.opacity(0.9))
-                    .frame(width: 1, height: 13)
 
                 Button {
                     removeReaction(entry.profile, kind: .followed)
                 } label: {
                     Text("取消关注")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Theme.textSecondary)
-                        .padding(.horizontal, 8)
-                        .frame(height: 27)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Theme.textTertiary)
+                        .frame(width: 80, height: 32)
+                        .background {
+                            if bordered {
+                                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                    .fill(Theme.bandBackground)
+                            }
+                        }
+                        .frame(height: 48)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -2717,37 +3495,43 @@ struct TeamRidersView: View {
             } else {
                 HStack(spacing: 3) {
                     Image(systemName: "heart.fill")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.84, green: 0.30, blue: 0.34))
                     Text("已点赞")
                         .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.textTertiary)
                 }
-                .foregroundStyle(Color(red: 0.86, green: 0.30, blue: 0.30))
-                .padding(.horizontal, 8)
-
-                Rectangle()
-                    .fill(Color.white.opacity(0.9))
-                    .frame(width: 1, height: 13)
 
                 Button {
                     beginFollow(entry.profile)
                 } label: {
                     Text("关注")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Theme.successText)
-                        .padding(.horizontal, 8)
-                        .frame(height: 27)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .frame(width: 80, height: 32)
+                        .background {
+                            if bordered {
+                                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                    .fill(Theme.bandBackground)
+                            }
+                        }
+                        .overlay {
+                            if bordered {
+                                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                                    .stroke(Theme.cardStroke, lineWidth: 1)
+                            }
+                        }
+                        .frame(height: 48)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("关注 \(entry.profile.displayName)")
             }
         }
-        .frame(height: 27)
-        .background(Capsule().fill(Theme.lightField))
-        .clipShape(Capsule())
+        .frame(width: 80, alignment: .trailing)
     }
 
-    private var reactionEmptyCard: some View {
+    private func reactionEmptyCard(bordered: Bool = true) -> some View {
         VStack(spacing: 8) {
             Image(systemName: "person.2")
                 .font(.system(size: 22, weight: .medium))
@@ -2766,10 +3550,12 @@ struct TeamRidersView: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 28)
         .background(Color.white)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Theme.cardStroke, lineWidth: 1)
+            if bordered {
+                RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+                    .stroke(Theme.cardStroke, lineWidth: 1)
+            }
         }
     }
 
@@ -2823,7 +3609,7 @@ struct TeamRidersView: View {
                     .foregroundStyle(Theme.textPrimary)
                     .frame(width: 42, height: 42)
                     .background(Theme.lightField)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("我的匿名主页")
@@ -2855,7 +3641,7 @@ struct TeamRidersView: View {
                 .foregroundStyle(nearbyShareEnabled ? Theme.textPrimary : Theme.textSecondary)
                 .frame(width: 42, height: 42)
                 .background(Theme.lightField)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(nearbyShareEnabled ? "已参与附近汇总" : "已隐身")
@@ -2922,7 +3708,7 @@ struct TeamRidersView: View {
                     .foregroundStyle(Theme.textPrimary)
                     .frame(width: 42, height: 42)
                     .background(Theme.lightField)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("对向会车提醒")
@@ -3080,7 +3866,7 @@ struct TeamRidersView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
                 .background(Color.black)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         }
         .buttonStyle(SolidPressStyle())
     }
@@ -3217,62 +4003,9 @@ struct TeamRidersView: View {
     private func loadLatestEncounter(force: Bool = false) async {
         if !force, hasLoadedEncounter { return }
         #if DEBUG
-        // 调试入口（-teamlatest）：不依赖云端骑行记录，检查入口卡与路线卡的排版。
+        // 调试入口（-teamlatest）：不依赖云端骑行记录，检查沉浸地图与折叠列表。
         if LaunchArguments.all.contains("-teamlatest") {
-            latestEncounter = LatestEncounterRide(
-                id: UUID(),
-                route: Route(
-                    id: 901,
-                    name: "南雁路",
-                    startName: "苹果园",
-                    endName: "南雁路",
-                    distanceM: 25_100,
-                    elevationM: 523,
-                    difficulty: "中等",
-                    durationMin: 23,
-                    mapUrl: nil,
-                    coverImageUrl: nil,
-                    province: "北京",
-                    city: "北京"
-                ),
-                summary: RideSummary(
-                    record: nil,
-                    checkedCheckpointIds: [],
-                    awardedBadge: nil,
-                    allCheckpointsDone: false,
-                    track: {
-                        // 香山 → 颐和园一线的手工航点，用来检查地图底图上的
-                        // 线宽、起终点标记和留白比例。
-                        let waypoints: [(Double, Double)] = [
-                            (39.9960, 116.1900), (39.9930, 116.1995),
-                            (39.9894, 116.2068), (39.9862, 116.2142),
-                            (39.9838, 116.2232), (39.9802, 116.2312),
-                            (39.9772, 116.2402), (39.9758, 116.2492),
-                            (39.9722, 116.2572), (39.9682, 116.2654),
-                            (39.9638, 116.2726), (39.9598, 116.2786)
-                        ]
-                        var points: [CLLocationCoordinate2D] = []
-                        for index in 0..<(waypoints.count - 1) {
-                            let a = waypoints[index]
-                            let b = waypoints[index + 1]
-                            for step in 0..<6 {
-                                let t = Double(step) / 6
-                                points.append(
-                                    CLLocationCoordinate2D(
-                                        latitude: a.0 + (b.0 - a.0) * t
-                                            + sin(Double(points.count) * 0.9) * 0.00035,
-                                        longitude: a.1 + (b.1 - a.1) * t
-                                    )
-                                )
-                            }
-                        }
-                        if let last = waypoints.last {
-                            points.append(CLLocationCoordinate2D(latitude: last.0, longitude: last.1))
-                        }
-                        return points
-                    }()
-                )
-            )
+            recentEncounters = demoEncounterRides()
             hasLoadedEncounter = true
             return
         }
@@ -3283,19 +4016,135 @@ struct TeamRidersView: View {
             encounterLoading = false
             hasLoadedEncounter = true
         }
-        latestEncounter = await RideEncounterHistoryLoader.latest(
+        let loaded = await RideEncounterHistoryLoader.recent(
             client: auth.client,
-            userId: userId
+            userId: userId,
+            limit: 6
         )
-        if let latestEncounter {
-            let moments = RideEncounterFactory.moments(
-                route: latestEncounter.route,
-                summary: latestEncounter.summary
-            )
+        // 强制刷新失败（离线 / 刚结束还没同步完）时保留已有列表，避免闪空。
+        guard !loaded.isEmpty else { return }
+        recentEncounters = loaded
+
+        let moments = loaded
+            .prefix(3)
+            .flatMap { RideEncounterFactory.moments(route: $0.route, summary: $0.summary) }
+        if !moments.isEmpty {
             EncounterReactionStore.backfill(from: moments)
-            refreshReactions()
         }
+        refreshReactions()
     }
+
+    #if DEBUG
+    /// -teamlatest 演示数据：一条带完整轨迹的最近骑行，加两条更早记录，
+    /// 用来核对消息列表的缩略图、标题、时间和展开态。
+    private func demoEncounterRides() -> [LatestEncounterRide] {
+        func makeTrack(offset: Double) -> [CLLocationCoordinate2D] {
+            // 香山 → 颐和园一线的手工航点，用来检查地图底图上的
+            // 线宽、起终点标记和留白比例。
+            let waypoints: [(Double, Double)] = [
+                (39.9960, 116.1900), (39.9930, 116.1995),
+                (39.9894, 116.2068), (39.9862, 116.2142),
+                (39.9838, 116.2232), (39.9802, 116.2312),
+                (39.9772, 116.2402), (39.9758, 116.2492),
+                (39.9722, 116.2572), (39.9682, 116.2654),
+                (39.9638, 116.2726), (39.9598, 116.2786)
+            ]
+            var points: [CLLocationCoordinate2D] = []
+            for index in 0..<(waypoints.count - 1) {
+                let a = waypoints[index]
+                let b = waypoints[index + 1]
+                for step in 0..<6 {
+                    let t = Double(step) / 6
+                    points.append(
+                        CLLocationCoordinate2D(
+                            latitude: a.0 + (b.0 - a.0) * t + offset
+                                + sin(Double(points.count) * 0.9) * 0.00035,
+                            longitude: a.1 + (b.1 - a.1) * t + offset * 1.4
+                        )
+                    )
+                }
+            }
+            if let last = waypoints.last {
+                points.append(
+                    CLLocationCoordinate2D(latitude: last.0 + offset, longitude: last.1 + offset * 1.4)
+                )
+            }
+            return points
+        }
+
+        func makeRide(
+            routeId: Int,
+            name: String,
+            start: String,
+            end: String,
+            distanceM: Int,
+            durationS: Int,
+            elevationM: Int,
+            daysAgo: Int,
+            offset: Double
+        ) -> LatestEncounterRide {
+            let date = Calendar.current.date(byAdding: .day, value: -daysAgo, to: Date()) ?? Date()
+            let formatter = ISO8601DateFormatter()
+            let record = RideRecord(
+                id: UUID(),
+                userId: UUID(),
+                routeId: routeId,
+                vehicleId: nil,
+                name: name,
+                startedAt: formatter.string(from: date),
+                endedAt: formatter.string(from: date.addingTimeInterval(Double(durationS))),
+                distanceM: distanceM,
+                durationS: durationS,
+                avgSpeedKmh: Double(distanceM) / 1_000 / (Double(durationS) / 3_600),
+                maxSpeedKmh: 86,
+                elevationGainM: elevationM,
+                status: "completed"
+            )
+            return LatestEncounterRide(
+                id: record.id,
+                route: Route(
+                    id: routeId,
+                    name: name,
+                    startName: start,
+                    endName: end,
+                    distanceM: distanceM,
+                    elevationM: elevationM,
+                    difficulty: "中等",
+                    durationMin: durationS / 60,
+                    mapUrl: nil,
+                    coverImageUrl: nil,
+                    province: "北京",
+                    city: "北京"
+                ),
+                summary: RideSummary(
+                    record: record,
+                    checkedCheckpointIds: [],
+                    awardedBadge: nil,
+                    allCheckpointsDone: false,
+                    track: makeTrack(offset: offset)
+                )
+            )
+        }
+
+        return [
+            makeRide(
+                routeId: 901, name: "南雁路", start: "苹果园", end: "南雁路",
+                distanceM: 25_100, durationS: 5_040, elevationM: 523,
+                daysAgo: 0, offset: 0
+            ),
+            makeRide(
+                routeId: 902, name: "妙峰山路", start: "北安河", end: "妙峰山",
+                distanceM: 18_400, durationS: 3_900, elevationM: 812,
+                daysAgo: 3, offset: 0.012
+            ),
+            makeRide(
+                routeId: 903, name: "潭柘寺环线", start: "石门营", end: "潭柘寺",
+                distanceM: 32_600, durationS: 6_300, elevationM: 640,
+                daysAgo: 9, offset: -0.009
+            )
+        ]
+    }
+    #endif
 
     /// 关注/点赞记录在回顾页写入，本页只负责读出来聚合成一份名单。
     private func refreshReactions() {
@@ -3330,6 +4179,27 @@ struct TeamRidersView: View {
         if reactionFilter != .all, filteredReactions.isEmpty {
             reactionFilter = .all
         }
+    }
+
+    private func refreshGreetings() {
+#if DEBUG
+        // 调试入口（-teamgreetings）：只写入一次固定的演示数据。
+        // 先清空旧数据，避免每次启动都把同一批人重新插入，越积越多。
+        let seedKey = "wellway.debug.teamgreetingsSeeded"
+        if LaunchArguments.all.contains("-teamgreetings"),
+           !UserDefaults.standard.bool(forKey: seedKey) {
+            UserDefaults.standard.set(true, forKey: seedKey)
+            RiderGreetingStore.reset()
+            let rides = demoEncounterRides()
+            let moments = rides
+                .prefix(2)
+                .flatMap { RideEncounterFactory.moments(route: $0.route, summary: $0.summary) }
+            for moment in moments.prefix(5) {
+                RiderGreetingStore.set(moment.profile, isOn: true)
+            }
+        }
+#endif
+        greetings = RiderGreetingStore.load()
     }
 
     private var filteredReactions: [RiderReactionEntry] {
@@ -3441,6 +4311,23 @@ struct TeamRidersView: View {
     }
 }
 
+/// 骑行总结、分享卡等页面复用的真实地图快照。
+/// 底图、路线描边和起终点标记都沿用对向页那一套渲染，避免两处显示不一致。
+enum RideTrackMapSnapshot {
+    static func render(
+        track: [CLLocationCoordinate2D],
+        size: CGSize,
+        showsEndpointLabels: Bool = true
+    ) async -> UIImage? {
+        await TeamRidersView.RideMapSnapshot.render(
+            track: track,
+            size: size,
+            people: [],
+            showsEndpointLabels: showsEndpointLabels
+        )
+    }
+}
+
 /// 同路线骑友的匿名状态。用画像字段稳定派生，刷新时不跳变。
 enum RiderRouteStatus: CaseIterable, Identifiable, Hashable {
     case riding, finished, planned
@@ -3510,7 +4397,7 @@ private struct RiderCountSkeleton: View {
                 Capsule().fill(block).frame(width: 64, height: 12)
             }
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                     .fill(block)
                     .frame(width: 72, height: 52)
                 VStack(alignment: .leading, spacing: 7) {
@@ -3530,7 +4417,7 @@ private struct RiderCountSkeleton: View {
         }
         .padding(18)
         .background(Theme.lightField)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
     }
 }
 
@@ -3553,7 +4440,7 @@ private struct RiderPageSkeleton: View {
             VStack(alignment: .leading, spacing: 10) {
                 Capsule().fill(block).frame(width: 52, height: 12)
                 Capsule().fill(block).frame(width: 168, height: 10)
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                     .fill(Theme.lightField)
                     // 真实地图在常规屏是 280pt、SE 是 140pt；骨架卡比汇总卡略矮，
                     // 这里各加 20pt，让加载态底边与内容态基本对齐。
@@ -3728,14 +4615,18 @@ enum RideEncounterFactory {
 }
 
 enum RideEncounterFormat {
-    static func dayLine(_ date: Date) -> String {
+    static func dateLine(_ date: Date) -> String {
         let calendar = Calendar(identifier: .gregorian)
         let month = calendar.component(.month, from: date)
         let day = calendar.component(.day, from: date)
         let weekday = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][
             max(0, min(6, calendar.component(.weekday, from: date) - 1))
         ]
-        return "\(month)月\(day)日 \(weekday) · \(clock(date)) 出发"
+        return "\(month)月\(day)日 \(weekday)"
+    }
+
+    static func dayLine(_ date: Date) -> String {
+        "\(dateLine(date)) \(clock(date)) 出发"
     }
 
     static func clock(_ date: Date) -> String {
@@ -3955,29 +4846,46 @@ private struct EncounterRouteShape: Shape {
         guard coordinates.count >= 2, rect.width > 1, rect.height > 1 else { return path }
         _ = revision
 
-        // 轨迹按 1Hz 采集，长途会到上万点；按屏幕尺寸抽稀后视觉上无差，缩放拖动也更跟手。
         let step = max(1, coordinates.count / 1_600)
-        var started = false
+        var points: [CGPoint] = []
 
         for index in stride(from: 0, to: coordinates.count, by: step) {
             guard let point = bridge.convert(coordinates[index]),
                   point.x.isFinite, point.y.isFinite else { continue }
-            if started {
-                path.addLine(to: point)
-            } else {
-                path.move(to: point)
-                started = true
-            }
+            if let last = points.last,
+               hypot(point.x - last.x, point.y - last.y) < 0.6 { continue }
+            points.append(point)
         }
 
         if let last = coordinates.last,
            let point = bridge.convert(last),
-           point.x.isFinite, point.y.isFinite {
-            if started {
-                path.addLine(to: point)
-            } else {
-                path.move(to: point)
-            }
+           point.x.isFinite, point.y.isFinite,
+           points.last.map({ hypot(point.x - $0.x, point.y - $0.y) >= 0.6 }) ?? true {
+            points.append(point)
+        }
+
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        guard points.count > 2 else {
+            for point in points.dropFirst() { path.addLine(to: point) }
+            return path
+        }
+
+        let tension: CGFloat = 0.45
+        for index in 0..<(points.count - 1) {
+            let p0 = index == 0 ? points[index] : points[index - 1]
+            let p1 = points[index]
+            let p2 = points[index + 1]
+            let p3 = index + 2 < points.count ? points[index + 2] : p2
+            let control1 = CGPoint(
+                x: p1.x + (p2.x - p0.x) * tension / 6,
+                y: p1.y + (p2.y - p0.y) * tension / 6
+            )
+            let control2 = CGPoint(
+                x: p2.x - (p3.x - p1.x) * tension / 6,
+                y: p2.y - (p3.y - p1.y) * tension / 6
+            )
+            path.addCurve(to: p2, control1: control1, control2: control2)
         }
         return path
     }
@@ -4144,6 +5052,47 @@ private enum EncounterReactionStore {
     }
 }
 
+/// 轻量的「打招呼」记录：只保存对方档案快照和本地时间。
+/// 不是私信、不是好友关系，仅仅用来在下次打开对向页时把聊过的人留在右侧。
+private struct RiderGreetingRecord: Codable, Identifiable {
+    var profile: RiderProfile
+    var greetedAt: Date
+
+    var id: String { profile.id }
+}
+
+private enum RiderGreetingStore {
+    static let key = "wellway.encounter.greetings"
+
+    static func load() -> [RiderGreetingRecord] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let decoded = try? JSONDecoder().decode([RiderGreetingRecord].self, from: data) else {
+            return []
+        }
+        return decoded.sorted { $0.greetedAt > $1.greetedAt }
+    }
+
+    static func set(_ profile: RiderProfile, isOn: Bool) {
+        var records = load()
+        records.removeAll { $0.profile.id == profile.id }
+        if isOn {
+            records.insert(RiderGreetingRecord(profile: profile, greetedAt: Date()), at: 0)
+        }
+        guard let data = try? JSONEncoder().encode(records) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+    }
+
+    static func isGreeted(_ id: String) -> Bool {
+        load().contains { $0.profile.id == id }
+    }
+
+#if DEBUG
+    static func reset() {
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+#endif
+}
+
 private struct EncounterMapSpot {
     let moment: RideEncounterMoment
     let point: CGPoint
@@ -4185,6 +5134,7 @@ struct RideEncounterView: View {
     @State private var openedProfile: RiderProfile?
     @State private var followedIDs: Set<String> = EncounterReactionStore.load(.followed)
     @State private var likedIDs: Set<String> = EncounterReactionStore.load(.liked)
+    @State private var greetedIDs: Set<String> = Set(RiderGreetingStore.load().map(\.profile.id))
     /// 关注前先确认一次：关注后下次偶遇会提醒，避免误触后被动收到通知。
     @State private var pendingFollowProfile: RiderProfile?
     @State private var followTipOptOut = false
@@ -4229,9 +5179,7 @@ struct RideEncounterView: View {
     }
 
     private var dateText: String {
-        RideEncounterFormat.dayLine(startedAt)
-            .components(separatedBy: " · ")
-            .first ?? RideEncounterFormat.dayLine(startedAt)
+        RideEncounterFormat.dateLine(startedAt)
     }
 
     var body: some View {
@@ -4294,18 +5242,10 @@ struct RideEncounterView: View {
                     }
                 )
 
-                // 深色图层要的是黑白底图，MKMapView 只有 muted，再叠一层饱和度归零。
-                if mapStyle == .graphite {
-                    Color.gray
-                        .blendMode(.saturation)
-                        .allowsHitTesting(false)
-                }
-
                 Group {
-                    routeStroke(width: 19, color: .black.opacity(0.46))
-                    routeStroke(width: 14, color: Color(red: 0.09, green: 0.62, blue: 0.46))
-                    routeStroke(width: 9, color: Theme.success.opacity(0.88))
-                    routeStroke(width: 3.6, color: Color(red: 0.16, green: 1.0, blue: 0.70))
+                    routeStroke(width: 8, color: .black.opacity(0.34))
+                    routeStroke(width: 4.8, color: Color(red: 0.06, green: 0.46, blue: 0.35))
+                    routeStroke(width: 2.6, color: Theme.success)
                 }
                 .allowsHitTesting(false)
 
@@ -4340,13 +5280,13 @@ struct RideEncounterView: View {
                 ZStack {
                     Circle()
                         .fill(Color.black.opacity(0.65))
-                        .frame(width: 24, height: 24)
+                        .frame(width: 29, height: 29)
                     Circle()
-                        .fill(Color.white)
-                        .frame(width: 17, height: 17)
-                    Circle()
-                        .fill(Theme.darkBackground)
-                        .frame(width: 7, height: 7)
+                        .fill(Theme.success)
+                        .frame(width: 23, height: 23)
+                    Text("起")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Color.black)
                 }
                 .shadow(color: .black.opacity(0.4), radius: 5, y: 2)
                 .position(point)
@@ -4433,14 +5373,18 @@ struct RideEncounterView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.76)
 
-                Text("\(dateText) · \(distanceText) · \(durationText)")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.58))
-                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    Text(dateText)
+                    Text(distanceText)
+                    Text(durationText)
+                }
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.58))
+                .lineLimit(1)
 
                 HStack(spacing: 7) {
-                    topCountDot(Theme.success, text: "同向 \(sameCount)")
-                    topCountDot(RideEncounterPalette.opposite, text: "对向 \(oppositeCount)")
+                    topCountLabel(Theme.success, text: "同向 \(sameCount)")
+                    topCountLabel(RideEncounterPalette.opposite, text: "对向 \(oppositeCount)")
                     Text("共 \(allMoments.count) 位")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.80))
@@ -4479,26 +5423,21 @@ struct RideEncounterView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .background(
-            RoundedRectangle(cornerRadius: 21, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                 .fill(Color(red: 0x16 / 255, green: 0x18 / 255, blue: 0x1D / 255).opacity(0.94))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 21, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                 .stroke(Color.white.opacity(0.10), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.34), radius: 18, y: 8)
         .padding(.horizontal, 14)
     }
 
-    private func topCountDot(_ color: Color, text: String) -> some View {
-        HStack(spacing: 4) {
-            Circle()
-                .fill(color)
-                .frame(width: 5, height: 5)
-            Text(text)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.80))
-        }
+    private func topCountLabel(_ color: Color, text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(color)
     }
 
     private var bottomChrome: some View {
@@ -4563,14 +5502,9 @@ struct RideEncounterView: View {
             Haptics.selection()
             withAnimation(.easeOut(duration: 0.18)) { action() }
         } label: {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(isOn ? Color.black.opacity(0.55) : color)
-                    .frame(width: 5, height: 5)
-                Text("\(title) \(count)")
-                    .font(.system(size: 11.5, weight: .semibold))
-            }
-            .foregroundStyle(isOn ? Color.black : Color.white.opacity(0.80))
+            Text("\(title) \(count)")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(isOn ? Color.black : color)
             .padding(.horizontal, 12)
             .frame(height: 31)
             .background(Capsule().fill(isOn ? Color.white : Color.white.opacity(0.06)))
@@ -4615,7 +5549,7 @@ struct RideEncounterView: View {
                                 .foregroundStyle(Color.white.opacity(0.72))
                                 .lineLimit(1)
 
-                            Text("\(moment.profile.style.title) · \(moment.feature) · \(moment.profile.vehicleType)")
+                            Text("\(moment.profile.style.title)   \(moment.feature)   \(moment.profile.vehicleType)")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(Color.white.opacity(0.44))
                                 .lineLimit(1)
@@ -4625,10 +5559,14 @@ struct RideEncounterView: View {
                 }
                 .buttonStyle(.plain)
 
-                Spacer(minLength: 2)
+                Spacer(minLength: 0)
+            }
 
+            HStack(spacing: 7) {
                 followButton(moment.profile)
                 likeButton(moment.profile)
+                greetingButton(moment.profile)
+                Spacer(minLength: 0)
             }
 
             HStack(spacing: 0) {
@@ -4648,11 +5586,11 @@ struct RideEncounterView: View {
         }
         .padding(13)
         .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
                 .fill(Color(red: 0x19 / 255, green: 0x1B / 255, blue: 0x21 / 255).opacity(0.97))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
                 .stroke(Color.white.opacity(0.10), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.36), radius: 20, y: 10)
@@ -4661,9 +5599,9 @@ struct RideEncounterView: View {
     private func encounterDirectionLine(_ moment: RideEncounterMoment) -> String {
         switch moment.direction {
         case .same:
-            return "与你同向 · 同路 \(moment.overlapMinutes) 分钟"
+            return "与你同向，同路 \(moment.overlapMinutes) 分钟"
         case .opposite:
-            return "对向相遇 · 正朝你骑来"
+            return "对向相遇，正朝你骑来"
         }
     }
 
@@ -4763,6 +5701,40 @@ struct RideEncounterView: View {
         .accessibilityLabel(isOn ? "取消点赞" : "点赞")
     }
 
+    /// 只做本地「打过招呼」标记，不触发私信或陌生人聊天。
+    private func greetingButton(_ profile: RiderProfile) -> some View {
+        let isOn = greetedIDs.contains(profile.id)
+        return Button {
+            Haptics.selection()
+            let next = !isOn
+            withAnimation(.easeOut(duration: 0.18)) {
+                if next { greetedIDs.insert(profile.id) } else { greetedIDs.remove(profile.id) }
+            }
+            RiderGreetingStore.set(profile, isOn: next)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: isOn ? "hand.wave.fill" : "hand.wave")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(isOn ? "已打招呼" : "打招呼")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(isOn ? Theme.success : Color.white)
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .background(
+                Capsule().fill(isOn ? Theme.success.opacity(0.16) : Color.white.opacity(0.10))
+            )
+            .overlay(
+                Capsule().stroke(
+                    isOn ? Theme.success.opacity(0.35) : Color.white.opacity(0.12),
+                    lineWidth: 1
+                )
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isOn ? "取消打招呼" : "打招呼")
+    }
+
     private func profileMetric(_ label: String, _ value: String) -> some View {
         VStack(spacing: 3) {
             Text(value)
@@ -4805,11 +5777,11 @@ struct RideEncounterView: View {
         }
         .padding(24)
         .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
                 .fill(Color(red: 0x19 / 255, green: 0x1B / 255, blue: 0x21 / 255))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
                 .stroke(Color.white.opacity(0.08), lineWidth: 1)
         )
     }
@@ -5101,7 +6073,7 @@ private struct RideEncounterLegacyView: View {
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Theme.textPrimary)
                     }
-                    Text("同向 \(sameCount) · 对向 \(oppositeCount)")
+                    Text("同向 \(sameCount)，对向 \(oppositeCount)")
                         .font(.system(size: 10.5))
                         .foregroundStyle(Theme.textSecondary)
                 }
@@ -5202,9 +6174,9 @@ private struct RideEncounterLegacyView: View {
                     .padding(.horizontal, 13)
                     .frame(height: 36)
                     .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                             .stroke(RideEncounterPalette.stroke, lineWidth: 1)
                     )
                 }
@@ -5220,7 +6192,7 @@ private struct RideEncounterLegacyView: View {
         } label: {
             HStack(spacing: 12) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                         .fill(Theme.success.opacity(0.12))
                     Image(systemName: "figure.2")
                         .font(.system(size: 17, weight: .semibold))
@@ -5246,9 +6218,9 @@ private struct RideEncounterLegacyView: View {
             }
             .padding(14)
             .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                     .stroke(RideEncounterPalette.stroke, lineWidth: 1)
             )
         }
@@ -5258,7 +6230,7 @@ private struct RideEncounterLegacyView: View {
 
     private var detailSubtitle: String {
         guard !visibleMoments.isEmpty else { return "这一程没有记录到相遇" }
-        return "\(visibleMoments.count) 人 · 最长同路 \(longestOverlap) 分钟 · 全部可回看"
+        return "\(visibleMoments.count) 人，最长同路 \(longestOverlap) 分钟，全部可回看"
     }
 
     private var privacyNote: some View {
@@ -5266,7 +6238,7 @@ private struct RideEncounterLegacyView: View {
             Image(systemName: "shield.lefthalf.filled")
                 .font(.system(size: 11, weight: .semibold))
                 .padding(.top, 1)
-            Text("只显示双方都开启记录后的相遇 · 不显示实时位置、精确距离和出发地")
+            Text("只显示双方都开启记录后的相遇，不显示实时位置、精确距离和出发地")
                 .font(.system(size: 10.5))
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -5348,9 +6320,9 @@ private struct RideEncounterMapCard: View {
             .frame(width: size.width, height: size.height)
         }
         .frame(height: 428)
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
                 .stroke(Color.white, lineWidth: 1)
         )
     }
@@ -5585,7 +6557,7 @@ private struct RideEncounterMapCard: View {
             .foregroundStyle(Theme.textSecondary)
             .padding(.horizontal, 12)
             .frame(height: 34)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.94)))
+            .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(Color.white.opacity(0.94)))
         }
         .padding(12)
         .allowsHitTesting(true)
@@ -5601,7 +6573,7 @@ private struct RideEncounterMapCard: View {
         .foregroundStyle(Theme.textSecondary)
         .padding(.horizontal, 18)
         .frame(height: 74)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.92)))
+        .background(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous).fill(Color.white.opacity(0.92)))
     }
 
     private func toggle(_ id: String) {
@@ -5688,16 +6660,17 @@ private struct RideEncounterAvatarNode: View {
 struct RideEncounterPreviewAvatar: View {
     let profile: RiderProfile
     let direction: RideEncounterDirection
+    var size: CGFloat = 46
 
     var body: some View {
         ZStack {
             Circle()
                 .fill(Color.white)
-                .frame(width: 46, height: 46)
-            RiderAvatarView(profile: profile, size: 40)
+                .frame(width: size, height: size)
+            RiderAvatarView(profile: profile, size: max(size - 6, 12))
             Circle()
                 .stroke(direction.color, lineWidth: 2)
-                .frame(width: 43, height: 43)
+                .frame(width: max(size - 3, 10), height: max(size - 3, 10))
         }
         .accessibilityHidden(true)
     }
@@ -5745,9 +6718,9 @@ private struct RideEncounterChip: View {
                 .padding(.horizontal, 13)
                 .frame(height: 36)
                 .background(isOn ? Theme.textPrimary : Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                         .stroke(isOn ? Color.clear : RideEncounterPalette.stroke, lineWidth: 1)
                 )
         }
@@ -5987,7 +6960,7 @@ private struct RideEncounterFilterSheet: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
                     .background(Theme.textPrimary)
-                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
             }
             .buttonStyle(SolidPressStyle())
             .padding(.horizontal, 20)
@@ -6049,7 +7022,7 @@ private struct RideEncounterDetailSheet: View {
                     Text("相遇明细")
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(Theme.textPrimary)
-                    Text("\(route.name) · \(moments.count) 人 · 按相遇先后排列")
+                    Text("\(route.name)  \(moments.count) 人  按相遇先后排列")
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.textSecondary)
                 }
@@ -6122,7 +7095,7 @@ private struct RideEncounterDetailSheet: View {
                         .frame(height: 17)
                         .background(Capsule().fill(moment.direction.color.opacity(0.12)))
                 }
-                Text("\(RideEncounterFormat.clock(startedAt, minutes: moment.minutesIntoRide)) 相遇 · 同路 \(moment.overlapMinutes) 分钟")
+                Text("\(RideEncounterFormat.clock(startedAt, minutes: moment.minutesIntoRide)) 相遇，同路 \(moment.overlapMinutes) 分钟")
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.textSecondary)
                 HStack(spacing: 5) {
@@ -6150,9 +7123,9 @@ private struct RideEncounterDetailSheet: View {
         }
         .padding(12)
         .background(Color.white)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                 .stroke(RideEncounterPalette.stroke, lineWidth: 1)
         )
     }

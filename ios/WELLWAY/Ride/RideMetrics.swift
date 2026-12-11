@@ -1466,7 +1466,7 @@ struct RideTimeBreakdownBand: View {
                     let width = max(proxy.size.width, 1)
                     HStack(spacing: 2) {
                         ForEach(segments) { segment in
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
                                 .fill(segment.color)
                                 .frame(width: max(width * CGFloat(segment.seconds) / CGFloat(total) - 2, 3))
                         }
@@ -1705,10 +1705,10 @@ struct RideSafetyBand: View {
                         let ratio = CGFloat(item.value) / CGFloat(peak)
                         VStack(alignment: .leading, spacing: 7) {
                             ZStack(alignment: .bottom) {
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
                                     .fill(Theme.separator.opacity(0.55))
                                     .frame(width: barWidth, height: plotHeight)
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
                                     .fill(item.value == peak && peak > 1
                                           ? Theme.textPrimary
                                           : Theme.textPrimary.opacity(0.34))

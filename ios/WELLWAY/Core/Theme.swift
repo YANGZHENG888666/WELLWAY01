@@ -26,6 +26,225 @@ enum NumericType {
     static func display(_ size: CGFloat, bold: Bool = true) -> Font {
         // 回到系统字体：中文即苹方，数字由系统按同字重渲染，阅读更统一。
         .system(size: size, weight: bold ? .semibold : .regular)
+        // 等宽数字：速度、距离、计时刷新时列宽不跳动。
+        .monospacedDigit()
+    }
+}
+
+/// 圆角 ramp。页面只从这里取语义值，不再写孤立半径。
+/// 来源：Uber Base「Corner radius / Elevation」规范。
+enum Radius {
+    /// 微型标记、进度条、6pt 小标签
+    static let xs: CGFloat = 6
+    /// Chip、筛选、小图标底
+    static let sm: CGFloat = 8
+    /// 输入框、行内小按钮、分段控件、卡片
+    static let md: CGFloat = 12
+    /// 内容卡、信息模块、路线卡、主按钮。Uber Base 卡片标准 12。
+    static let lg: CGFloat = 12
+    /// Dialog / Sheet 顶角。固定 16，不再用 24。
+    static let xl: CGFloat = 16
+    /// 地图、图片、大 hero 等媒体主视觉
+    static let xxl: CGFloat = 24
+    /// 胶囊、圆形
+    static let full: CGFloat = 999
+
+    // MARK: 语义别名（新代码优先用这些）
+
+    /// 卡片、列表容器、主按钮：12
+    static let card: CGFloat = 12
+    /// 输入框、搜索框：12
+    static let field: CGFloat = 12
+    /// Dialog：16
+    static let dialog: CGFloat = 16
+    /// 底部 Sheet 顶角：16
+    static let sheet: CGFloat = 16
+    /// 地图、封面图、大媒体：24
+    static let media: CGFloat = 24
+}
+
+// MARK: - 按钮（对齐 Uber Base：语义、尺寸、圆角成组使用）
+
+/// 按钮语义。颜色只由语义决定，页面不再各写一套黑底白字。
+enum WellwayButtonRole {
+    /// 黑底白字：一屏唯一的重动作
+    case primary
+    /// 白底发丝描边：与主行动并排的次行动
+    case secondary
+    /// 纯文字：轻量跳转、取消
+    case tertiary
+    /// 白底深字：压在深色地图 / 深色卡上的主行动
+    case onDarkPrimary
+    /// 半透明白底白字：压在深色底上的次行动
+    case onDarkSecondary
+    /// 危险动作：删除、结束并丢弃
+    case destructive
+    /// 弹窗内的次行动行：无底色、深色文字
+    case plain
+}
+
+/// 按钮尺寸。高度、字号、内边距成组使用，不再出现 44 / 50 / 52 / 56 混排。
+enum WellwayButtonSize {
+    /// 页面底部主行动：52pt / 16pt semibold
+    case large
+    /// 行内动作、卡片内主按钮：44pt / 15pt semibold
+    case medium
+    /// Chip、筛选旁的小动作：36pt / 13pt semibold
+    case small
+    /// 标签内最小的文字动作：28pt / 12pt semibold
+    case xSmall
+
+    var height: CGFloat {
+        switch self {
+        case .large: return 52
+        case .medium: return 44
+        case .small: return 36
+        case .xSmall: return 28
+        }
+    }
+
+    var fontSize: CGFloat {
+        switch self {
+        case .large: return 16
+        case .medium: return 15
+        case .small: return 13
+        case .xSmall: return 12
+        }
+    }
+
+    var horizontalPadding: CGFloat {
+        switch self {
+        case .large: return 20
+        case .medium: return 16
+        case .small: return 12
+        case .xSmall: return 10
+        }
+    }
+}
+
+/// 全站按钮外观。只负责形态、颜色、字号和按压反馈，
+/// 动作与图标仍由调用方提供，避免把业务塞进样式层。
+struct WellwayButtonStyle: ButtonStyle {
+    var role: WellwayButtonRole
+    var size: WellwayButtonSize
+
+    init(_ role: WellwayButtonRole, size: WellwayButtonSize = .large) {
+        self.role = role
+        self.size = size
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        WellwayButtonBody(configuration: configuration, role: role, size: size)
+    }
+
+    private struct WellwayButtonBody: View {
+        let configuration: Configuration
+        let role: WellwayButtonRole
+        let size: WellwayButtonSize
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: size.fontSize, weight: .semibold))
+                .foregroundStyle(foreground)
+                .lineLimit(1)
+                .padding(.horizontal, size.horizontalPadding)
+                .frame(maxWidth: .infinity)
+                .frame(height: size.height)
+                .background(background)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+                .overlay {
+                    if showsBorder {
+                        RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                            .stroke(borderColor, lineWidth: 1)
+                    }
+                }
+                .opacity(configuration.isPressed ? 0.86 : 1)
+                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        }
+
+        private var foreground: Color {
+            guard isEnabled else { return Theme.listGray }
+            switch role {
+            case .primary, .destructive: return .white
+            case .secondary, .tertiary, .plain: return Theme.textPrimary
+            case .onDarkPrimary: return Theme.darkBackground
+            case .onDarkSecondary: return .white
+            }
+        }
+
+        private var background: Color {
+            guard isEnabled else { return Theme.lightField }
+            switch role {
+            case .primary: return Theme.textPrimary
+            case .secondary: return .white
+            case .tertiary, .plain: return .clear
+            case .onDarkPrimary: return .white
+            case .onDarkSecondary: return .white.opacity(0.06)
+            case .destructive: return Theme.danger
+            }
+        }
+
+        private var showsBorder: Bool {
+            switch role {
+            case .secondary, .onDarkSecondary: return isEnabled
+            default: return false
+            }
+        }
+
+        private var borderColor: Color {
+            switch role {
+            case .secondary: return Theme.separator
+            case .onDarkSecondary: return .white.opacity(0.12)
+            default: return .clear
+            }
+        }
+    }
+}
+
+/// 方形图标按钮：分享、回到定位、关闭等。
+/// 视觉尺寸默认 44，命中区始终补到 48×48（Uber Base 最小触控目标）。
+struct WellwayIconButtonStyle: ButtonStyle {
+    enum Surface {
+        case light
+        case dark
+        /// 白底深字：深色地图上的暂停 / 继续方块
+        case solidWhite
+        case clear
+    }
+
+    var surface: Surface = .light
+    var size: CGFloat = 44
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(surface == .dark
+                             ? Color.white
+                             : (surface == .solidWhite ? Theme.darkBackground : Theme.textPrimary))
+            .frame(width: size, height: size)
+            .background(background)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+            .overlay {
+                if surface == .dark {
+                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                        .stroke(.white.opacity(0.12), lineWidth: 1)
+                }
+            }
+            .opacity(configuration.isPressed ? 0.72 : 1)
+            .animation(Motion.instant, value: configuration.isPressed)
+            // 视觉仍是 44，但外扩到 48 保证手指落点；不改变白底方块的大小。
+            .frame(width: max(size, 48), height: max(size, 48))
+            .contentShape(Rectangle())
+    }
+
+    private var background: Color {
+        switch surface {
+        case .light: return Theme.lightField
+        case .dark: return .white.opacity(0.06)
+        case .solidWhite: return .white
+        case .clear: return .clear
+        }
     }
 }
 
@@ -78,11 +297,11 @@ enum Theme {
     static func cardStyle(_ view: some View) -> some View {
         view
             .background(card)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
     }
 }
 
-/// 全站搜索框共用外观：44pt 高、14pt 内边距、浅灰全圆角胶囊（v6）。
+/// 全站搜索框共用外观：44pt 高、14pt 内边距、12pt 圆角矩形。
 /// 焦点、提交和清除按钮仍由页面自己处理，避免各页复制出不同的内边距或圆角。
 private struct WellwaySearchFieldStyle: ViewModifier {
     func body(content: Content) -> some View {
@@ -90,7 +309,11 @@ private struct WellwaySearchFieldStyle: ViewModifier {
             .padding(.horizontal, 14)
             .frame(height: 44)
             .background(Theme.lightField)
-            .clipShape(Capsule())
+            .clipShape(RoundedRectangle(cornerRadius: Radius.field, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.field, style: .continuous)
+                    .stroke(Theme.cardStroke, lineWidth: 1)
+            }
     }
 }
 
@@ -105,6 +328,8 @@ struct DesignEmptyState: View {
     let icon: String
     let title: String
     let message: String
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -123,6 +348,14 @@ struct DesignEmptyState: View {
                 .multilineTextAlignment(.center)
                 .padding(.top, 6)
                 .padding(.horizontal, 32)
+
+            // Uber Base：空态必须给出下一步出口，不能只是告知「没有内容」。
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(WellwayButtonStyle(.secondary, size: .medium))
+                    .padding(.top, 20)
+                    .padding(.horizontal, 36)
+            }
         }
         .frame(maxWidth: .infinity)
     }
@@ -272,7 +505,7 @@ struct NetworkErrorView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
                     .background(Theme.primary)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
             }
             .buttonStyle(SolidPressStyle())
             .disabled(isSigningOut)
@@ -314,7 +547,7 @@ struct InlineRefreshNotice: View {
         // 固定 42pt 会把重试按钮的 44pt 热区裁掉，改成只给下限。
         .frame(minHeight: 44)
         .background(Theme.danger.opacity(0.06))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
     }
 }
 
@@ -537,7 +770,7 @@ struct ShareButton: View {
                 .padding(.vertical, 14)
                 .background(Theme.primary)
                 .foregroundStyle(.white)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         }
         .buttonStyle(SolidPressStyle())
         .sheet(isPresented: $showShare) {
@@ -562,7 +795,7 @@ struct ShareIconButton: View {
                 .foregroundStyle(Theme.textPrimary)
                 .frame(width: 52, height: 52)
                 .background(Theme.lightField)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         }
         .buttonStyle(CardPressStyle(scale: 0.94))
         .accessibilityLabel(accessibilityLabel)
@@ -709,7 +942,10 @@ final class ModelPhotoLoader {
             for attempt in 0..<3 {
                 if let data = try? await URLSession.shared.data(from: url).0,
                    let image = UIImage(data: data) {
-                    return trimmed(image)
+                    // 云端抠图常常是 2000px 级原图，直接交给 SwiftUI 会按原尺寸
+                    // 上传纹理；车库首屏是分页大图，多辆车并排时显存和合成都会吃紧。
+                    // 先降到展示所需的尺寸，再按 alpha 裁透明边。
+                    return trimmed(downscaled(image, maxDimension: 1_400))
                 }
                 try? await Task.sleep(nanoseconds: 400_000_000 * UInt64(attempt + 1))
             }
@@ -789,6 +1025,22 @@ final class ModelPhotoLoader {
         }
         guard let rendered else { return image }
         return UIImage(cgImage: rendered)
+    }
+
+    nonisolated private static func downscaled(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
+        let longest = max(image.size.width, image.size.height)
+        guard longest > maxDimension, longest > 0 else { return image }
+        let scale = maxDimension / longest
+        let size = CGSize(
+            width: max((image.size.width * scale).rounded(), 1),
+            height: max((image.size.height * scale).rounded(), 1)
+        )
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
     }
 }
 
@@ -1027,7 +1279,7 @@ extension View {
 
 // MARK: - 分段控件
 
-/// v6 分段控件：浅灰胶囊底 + 黑色选中片，44pt 热区。
+/// 分段控件：8pt 圆角浅灰轨道 + 6pt 圆角黑色选中片，44pt 热区。
 /// 记录页的「全部 / 已完成」与统计页的「本周 / 本月」共用同一套比例，
 /// 避免同一个 App 里出现两种高度或两种选中样式。
 struct DesignSegmentedControl: View {
@@ -1046,7 +1298,7 @@ struct DesignSegmentedControl: View {
                         .foregroundStyle(isSelected ? Color.white : Theme.textSecondary)
                         .frame(width: 76, height: 30)
                         .background(isSelected ? Theme.textPrimary : Color.clear)
-                        .clipShape(Capsule())
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
                         .frame(width: 76, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -1058,7 +1310,7 @@ struct DesignSegmentedControl: View {
         .padding(.horizontal, 3)
         .frame(height: 44)
         .background {
-            Capsule()
+            RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                 .fill(Theme.lightField)
                 .frame(height: 36)
         }
@@ -1147,6 +1399,36 @@ extension View {
 /// 用一个引用对象存实时偏移，供 `FlickPagingBehavior` 读取。
 final class ScrollPagingTracker {
     var offset: CGFloat = 0
+    /// 本轮手势按下时所在的整页页码。
+    /// 不能每帧用 `offset / page` 四舍五入当基准页：拖过半屏后基准页会
+    /// 跳到相邻页，位移量瞬间反向，表现就是「拖了 60% 却弹回原页」。
+    var dragStartPage: CGFloat?
+    /// 最近一次真正停在整页上的页码。程序滚动（点圆点、新增车辆后跳转）
+    /// 结束后也靠它把锚点同步到新页。
+    var settledPage: CGFloat?
+    /// 分页宽度，由 `FlickPagingBehavior` 在每次手势结束时写入。
+    var pageWidth: CGFloat = 0
+
+    /// 记录实时偏移。只有几乎正落在整页上时才更新稳定页；
+    /// 拖拽途中的中间位置不能改写锚点。
+    func record(offset: CGFloat) {
+        self.offset = offset
+        guard pageWidth > 1 else { return }
+        let page = offset / pageWidth
+        let nearest = page.rounded()
+        if abs(page - nearest) * pageWidth <= 2 {
+            settledPage = nearest
+        }
+    }
+
+    func beginDrag() {
+        guard pageWidth > 1 else { return }
+        dragStartPage = (offset / pageWidth).rounded()
+    }
+
+    func endDrag() {
+        dragStartPage = nil
+    }
 }
 
 enum PagingCoordinateSpace {
@@ -1157,6 +1439,26 @@ private struct PagingOffsetPreferenceKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
+    }
+}
+
+/// 只测量容器宽度，用于把「当前停在整页上」换算成页码。
+/// 宽度在首次布局时就能拿到，保证第一次滑动也有正确的基准页。
+private struct PagingWidthReader: View {
+    let tracker: ScrollPagingTracker
+
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .onAppear { apply(proxy.size.width) }
+                .onChange(of: proxy.size.width) { _, width in apply(width) }
+        }
+    }
+
+    private func apply(_ width: CGFloat) {
+        guard width > 1, abs(width - tracker.pageWidth) > 0.5 else { return }
+        tracker.pageWidth = width
+        tracker.record(offset: tracker.offset)
     }
 }
 
@@ -1172,7 +1474,7 @@ struct PagingOffsetReader: View {
             )
         }
         .onPreferenceChange(PagingOffsetPreferenceKey.self) { offset in
-            tracker.offset = offset
+            tracker.record(offset: offset)
         }
     }
 }
@@ -1181,6 +1483,32 @@ extension View {
     /// 标在横向分页 ScrollView 上，供 `PagingOffsetReader` 计算偏移。
     func pagingCoordinateSpace() -> some View {
         coordinateSpace(name: PagingCoordinateSpace.name)
+    }
+
+    /// 记录分页偏移。iOS 18 起直接读 ScrollGeometry，不再用 GeometryReader
+    /// 把一个会随每一帧滚动手势变化的 preference 往视图树上抛；后者会让
+    /// 卡片所在的整块内容在滑动过程中反复失效，手感发涩。旧系统保留原实现。
+    @ViewBuilder
+    func pagingOffsetTracking(_ tracker: ScrollPagingTracker) -> some View {
+        if #available(iOS 18.0, *) {
+            onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.x
+            } action: { _, offset in
+                tracker.record(offset: offset)
+            }
+            // 手指按下的那一刻锁定基准页，整个拖拽过程不再变动。
+            .onScrollPhaseChange { _, newPhase in
+                switch newPhase {
+                case .tracking, .interacting:
+                    if tracker.dragStartPage == nil { tracker.beginDrag() }
+                default:
+                    tracker.endDrag()
+                }
+            }
+            .background(PagingWidthReader(tracker: tracker))
+        } else {
+            background(PagingOffsetReader(tracker: tracker))
+        }
     }
 }
 
@@ -1197,9 +1525,13 @@ struct FlickPagingBehavior: ScrollTargetBehavior {
     func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
         let page = context.containerSize.width
         guard page > 0 else { return }
+        tracker.pageWidth = page
 
-        // 以松手时所在的最近停靠页为基准，看向拖拽方向移动了多少。
-        let currentPage = (tracker.offset / page).rounded()
+        // 以「按下时所在的页」为基准，看向拖拽方向移动了多少。
+        // 没有手势信息时（旧系统或首次布局）退化为当前最近页。
+        let currentPage = tracker.dragStartPage
+            ?? tracker.settledPage
+            ?? (tracker.offset / page).rounded()
         let proposedPage = target.rect.minX / page
         let movement = proposedPage - currentPage
 
@@ -1217,5 +1549,939 @@ struct FlickPagingBehavior: ScrollTargetBehavior {
         }
 
         target.rect.origin.x = max(0, pageIndex) * page
+    }
+}
+
+/// 原生横向分页容器。
+///
+/// 拖拽、方向锁和松手后的减速全部交给 UIScrollView：只在
+/// `scrollViewWillEndDragging` 里按 22% 位移 / 轻扫速度决定落点，再把系统的
+/// `targetContentOffset` 设成该页边界。系统用自己的减速曲线滑过去，
+/// 跟手、锁定和收尾都是原生手感（和相册、淘宝主图同一套机制）。
+///
+/// 不要改成 CADisplayLink 逐帧 `setContentOffset` 自定义曲线：大图分页每帧
+/// 重新提交一次滚动位置，主线程和排版都跟着每帧走，录出来就是一顿一顿的。
+private final class HorizontalPagingScrollView: UIScrollView {
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === panGestureRecognizer {
+            let velocity = panGestureRecognizer.velocity(in: self)
+            // 外层首页是纵向 ScrollView。横向分页只接管明显偏横向的拖动，
+            // 否则 UIScrollView 会在斜向手势里抢走外层的上下滚动。
+            // 判定留一点余量：起手瞬间的速度方向有噪声，1:1 会把略斜的横滑
+            // 误判成纵向滚动，表现就是「划一下没动」。
+            if abs(velocity.y) > abs(velocity.x) * 1.6 {
+                return false
+            }
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+}
+
+struct FlickPagingView<Page: View>: UIViewRepresentable {
+    @Binding var index: Int
+    let pageCount: Int
+    let pageWidth: CGFloat
+    let pageHeight: CGFloat
+    /// 页内容本身发生变化时重建宿主视图；仅当前页变化不会重建，避免滚动中
+    /// 反复替换 SwiftUI 视图树造成掉帧。
+    let identity: AnyHashable
+    /// 慢拖时至少要拖过一页宽度的多少比例才翻页。
+    var commitFraction: CGFloat = 0.22
+    /// 轻扫判定速度（points / second）。达到这个速度就至少翻一页。
+    var flickVelocity: CGFloat = 300
+    let content: (Int) -> Page
+
+    init(
+        index: Binding<Int>,
+        pageCount: Int,
+        pageWidth: CGFloat,
+        pageHeight: CGFloat,
+        identity: AnyHashable,
+        commitFraction: CGFloat = 0.22,
+        flickVelocity: CGFloat = 300,
+        @ViewBuilder content: @escaping (Int) -> Page
+    ) {
+        _index = index
+        self.pageCount = pageCount
+        self.pageWidth = pageWidth
+        self.pageHeight = pageHeight
+        self.identity = identity
+        self.commitFraction = commitFraction
+        self.flickVelocity = flickVelocity
+        self.content = content
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UIScrollView {
+        let scrollView = HorizontalPagingScrollView()
+        scrollView.delegate = context.coordinator
+        // 不用 isPagingEnabled：翻页落点由代理按 commitFraction 决定。
+        // 只改 targetContentOffset，减速本身仍然由系统完成。
+        scrollView.isPagingEnabled = false
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.alwaysBounceVertical = false
+        scrollView.isDirectionalLockEnabled = true
+        scrollView.decelerationRate = .fast
+        scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.backgroundColor = .clear
+        scrollView.scrollsToTop = false
+
+        let host = UIHostingController(rootView: AnyView(EmptyView()))
+        host.view.backgroundColor = .clear
+        host.view.isOpaque = false
+        scrollView.addSubview(host.view)
+        context.coordinator.host = host
+        context.coordinator.scrollView = scrollView
+        context.coordinator.sync(with: self, force: true)
+        return scrollView
+    }
+
+    func updateUIView(_ scrollView: UIScrollView, context: Context) {
+        context.coordinator.sync(with: self, force: false)
+    }
+
+    static func dismantleUIView(_ scrollView: UIScrollView, coordinator: Coordinator) {
+        coordinator.host?.view.removeFromSuperview()
+    }
+
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        private var parent: FlickPagingView
+        weak var scrollView: UIScrollView?
+        var host: UIHostingController<AnyView>?
+
+        private var appliedPageCount = -1
+        private var appliedPageWidth: CGFloat = 0
+        private var appliedPageHeight: CGFloat = 0
+        private var appliedIdentity: AnyHashable?
+        private var dragStartPage: CGFloat?
+        private var reportedPage = 0
+        private var isProgrammaticAnimating = false
+
+        init(_ parent: FlickPagingView) {
+            self.parent = parent
+            super.init()
+        }
+
+        func sync(with parent: FlickPagingView, force: Bool) {
+            self.parent = parent
+            guard let scrollView else { return }
+
+            let count = max(0, parent.pageCount)
+            let width = max(0, parent.pageWidth)
+            let height = max(0, parent.pageHeight)
+            let needsRebuild = force
+                || count != appliedPageCount
+                || abs(width - appliedPageWidth) > 0.5
+                || abs(height - appliedPageHeight) > 0.5
+                || parent.identity != appliedIdentity
+
+            if needsRebuild {
+                appliedPageCount = count
+                appliedPageWidth = width
+                appliedPageHeight = height
+                appliedIdentity = parent.identity
+
+                host?.rootView = AnyView(pages())
+                let size = CGSize(width: width * CGFloat(count), height: height)
+                host?.view.frame = CGRect(origin: .zero, size: size)
+                scrollView.contentSize = size
+                scrollView.isScrollEnabled = count > 1
+                scrollView.alwaysBounceHorizontal = count > 1
+                scrollView.bounces = count > 1
+            }
+
+            guard width > 1, count > 0 else {
+                reportedPage = 0
+                return
+            }
+
+            let page = min(max(parent.index, 0), count - 1)
+            // 手势和系统减速进行中时，不从 SwiftUI 侧抢滚动位置。
+            guard dragStartPage == nil,
+                  !isProgrammaticAnimating,
+                  !scrollView.isDragging,
+                  !scrollView.isDecelerating else { return }
+
+            guard page != reportedPage else { return }
+
+            reportedPage = page
+            let targetX = CGFloat(page) * width
+            if abs(scrollView.contentOffset.x - targetX) > 0.5 {
+                isProgrammaticAnimating = true
+                scrollView.setContentOffset(
+                    CGPoint(x: targetX, y: scrollView.contentOffset.y),
+                    animated: true
+                )
+            }
+        }
+
+        private func pages() -> some View {
+            let count = max(0, parent.pageCount)
+            let width = max(0, parent.pageWidth)
+            let height = max(0, parent.pageHeight)
+            return HStack(spacing: 0) {
+                ForEach(0..<count, id: \.self) { page in
+                    self.parent.content(page)
+                        .frame(width: width, height: height)
+                }
+            }
+            .frame(width: width * CGFloat(count), height: height, alignment: .leading)
+        }
+
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            isProgrammaticAnimating = false
+            guard parent.pageWidth > 1 else { return }
+            // 从任意位置重新抓住时，以当前落点为基准判断松手方向。
+            dragStartPage = scrollView.contentOffset.x / parent.pageWidth
+        }
+
+        func scrollViewWillEndDragging(
+            _ scrollView: UIScrollView,
+            withVelocity velocity: CGPoint,
+            targetContentOffset: UnsafeMutablePointer<CGPoint>
+        ) {
+            let width = parent.pageWidth
+            let count = parent.pageCount
+            guard width > 1, count > 0 else {
+                targetContentOffset.pointee = scrollView.contentOffset
+                return
+            }
+
+            let startPage = dragStartPage
+                ?? (scrollView.contentOffset.x / width).rounded()
+            let proposedPage = targetContentOffset.pointee.x / width
+            let movement = proposedPage - startPage
+            // 代理回调里的 velocity 单位是 points / millisecond，和
+            // flickVelocity 的 points / second 差 1000 倍。统一用 pan 手势
+            // 的速度（points / second）判断轻扫。
+            let panVelocity = scrollView.panGestureRecognizer.velocity(in: scrollView).x
+            let releaseVelocity = abs(panVelocity) > 1 ? panVelocity : velocity.x * 1000
+            let isFlick = abs(releaseVelocity) >= parent.flickVelocity
+            let threshold = isFlick ? 0.02 : parent.commitFraction
+
+            var targetPage = startPage
+            if movement >= threshold {
+                targetPage = startPage + 1
+            } else if movement <= -threshold {
+                targetPage = startPage - 1
+            }
+            targetPage = min(max(targetPage.rounded(), 0), CGFloat(count - 1))
+
+            dragStartPage = nil
+            // 只决定落点，把减速交还给系统。
+            targetContentOffset.pointee.x = targetPage * width
+            targetContentOffset.pointee.y = scrollView.contentOffset.y
+        }
+
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if !decelerate { settle(toNearestPageIn: scrollView) }
+        }
+
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+            settle(toNearestPageIn: scrollView)
+        }
+
+        func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+            isProgrammaticAnimating = false
+            settle(toNearestPageIn: scrollView)
+        }
+
+        /// 系统减速结束后把位置精确对齐到页边界，并把页码回写给 SwiftUI。
+        private func settle(toNearestPageIn scrollView: UIScrollView) {
+            let width = parent.pageWidth
+            guard width > 1, parent.pageCount > 0 else { return }
+            let raw = (scrollView.contentOffset.x / width).rounded()
+            let page = min(max(Int(raw), 0), parent.pageCount - 1)
+            let targetX = CGFloat(page) * width
+            if abs(scrollView.contentOffset.x - targetX) > 0.5 {
+                scrollView.setContentOffset(
+                    CGPoint(x: targetX, y: scrollView.contentOffset.y),
+                    animated: false
+                )
+            }
+            reportedPage = page
+            if parent.index != page {
+                parent.index = page
+            }
+        }
+    }
+}
+
+// MARK: - 通用排版组件（Uber Base 复现）
+
+/// 页面布局常量。Uber Base 卡片左右 16；WELLWAY 保留品牌 20 的页面边距，
+/// 卡片内部统一 16。新页面不要再写魔法数字。
+enum WellwayLayout {
+    /// 页面左右边距（品牌值）
+    static let pageMargin: CGFloat = 20
+    /// 卡片内部内边距（Uber Base）
+    static let cardPadding: CGFloat = 16
+    /// 卡片间距（Uber Base）
+    static let cardGap: CGFloat = 12
+    /// 列表行最小高度（Uber Base 标准）
+    static let rowHeight: CGFloat = 64
+    /// 紧凑列表行最小高度（Uber Base compact）
+    static let rowHeightCompact: CGFloat = 48
+    /// 最小触控目标（Uber Base）
+    static let hitTarget: CGFloat = 48
+}
+
+/// 分区标题：上下 16，右侧可选动作；动作热区至少 48。
+struct SectionHeading: View {
+    let title: String
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.textPrimary)
+            Spacer(minLength: 0)
+            if let actionTitle, let action {
+                Button(action: action) {
+                    Text(actionTitle)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(minHeight: WellwayLayout.hitTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(IconPressStyle(pressedOpacity: 0.5))
+            }
+        }
+        .padding(.top, 16)
+        .padding(.bottom, 8)
+    }
+}
+
+/// 标准/紧凑列表行。标准 64、紧凑 48；chevron 只表示「进入下一级」，
+/// 整行只有一个动作时整行可点。
+struct WellwayListItem<Leading: View, Trailing: View>: View {
+    var compact: Bool = false
+    var showsChevron: Bool = false
+    let leading: Leading
+    let title: String
+    var subtitle: String? = nil
+    let trailing: Trailing
+
+    init(
+        title: String,
+        subtitle: String? = nil,
+        compact: Bool = false,
+        showsChevron: Bool = false,
+        @ViewBuilder leading: () -> Leading,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.compact = compact
+        self.showsChevron = showsChevron
+        self.leading = leading()
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            leading
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            trailing
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.chevron)
+            }
+        }
+        .padding(.horizontal, WellwayLayout.cardPadding)
+        .frame(minHeight: compact ? WellwayLayout.rowHeightCompact : WellwayLayout.rowHeight)
+        .contentShape(Rectangle())
+    }
+}
+
+extension WellwayListItem where Leading == EmptyView, Trailing == EmptyView {
+    init(title: String, subtitle: String? = nil, compact: Bool = false, showsChevron: Bool = false) {
+        self.init(
+            title: title,
+            subtitle: subtitle,
+            compact: compact,
+            showsChevron: showsChevron,
+            leading: { EmptyView() },
+            trailing: { EmptyView() }
+        )
+    }
+}
+
+/// 筛选 Chip：圆角矩形、两端对齐的条带里使用；选中反色，不靠颜色区分。
+struct WellwayChip: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(isSelected ? Color.white : Theme.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .frame(height: 36)
+                .background(isSelected ? Theme.textPrimary : Theme.card)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+                .overlay {
+                    if !isSelected {
+                        RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                            .stroke(Theme.cardStroke, lineWidth: 1)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(CardPressStyle(scale: 0.96))
+        .animation(Motion.chip, value: isSelected)
+    }
+}
+
+// MARK: - 定位点（Uber Base Location Puck）
+
+/// 定位点的两种语义：
+/// - consumer：地图上的“我”，小尺寸、常驻
+/// - navigation：骑行导航中的车头，尺寸更大、带航向锥
+enum WellwayPuckMode {
+    case consumer
+    case navigation
+}
+
+enum WellwayPuckSize {
+    case small
+    case medium
+    case large
+
+    /// 导航态基准白盘直径：Uber Base 36 / 54 / 72。
+    var navigationDiameter: CGFloat {
+        switch self {
+        case .small: return 36
+        case .medium: return 54
+        case .large: return 72
+        }
+    }
+}
+
+/// 统一用户定位点。地图上的“我”只能从这里取，页面不再各画一个绿点。
+///
+/// Consumer：12pt 核心 + 1.5pt 白描边 + 上方 16pt 的航向 V 形 + 12% 精度环。
+/// Navigation：72pt 基准白盘 + 6pt 品牌色描边 + 黑色航向锥。
+struct WellwayLocationPuck: View {
+    var mode: WellwayPuckMode = .consumer
+    /// 航向角，0 表示正北。
+    var heading: Double = 0
+    var size: WellwayPuckSize = .medium
+    var tint: Color = Theme.routeSignal
+    var showsAccuracyRing: Bool = true
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            switch mode {
+            case .consumer: consumerPuck
+            case .navigation: navigationPuck
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(mode == .consumer ? "我的位置" : "导航中的车辆位置")
+        .animation(reduceMotion ? Motion.instant : Motion.puck, value: heading)
+    }
+
+    // MARK: Consumer
+
+    private var consumerPuck: some View {
+        ZStack {
+            if showsAccuracyRing {
+                Circle()
+                    .fill(tint.opacity(0.12))
+                    .frame(width: 44, height: 44)
+            }
+
+            Circle()
+                .fill(Color.white)
+                .frame(width: 22, height: 22)
+                .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
+
+            Circle()
+                .fill(tint)
+                .frame(width: 13, height: 13)
+                .overlay {
+                    Circle().stroke(Color.white, lineWidth: 1.5)
+                }
+
+            Image(systemName: "chevron.up")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(tint)
+                .rotationEffect(.degrees(heading))
+                .offset(y: -16)
+        }
+        .frame(width: 44, height: 44)
+    }
+
+    // MARK: Navigation
+
+    private var navigationPuck: some View {
+        let diameter = size.navigationDiameter
+        return ZStack {
+            Circle()
+                .fill(Color.white)
+                .frame(width: diameter, height: diameter)
+                .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+
+            Circle()
+                .stroke(tint, lineWidth: max(4, diameter * 0.11))
+                .frame(width: diameter - 7, height: diameter - 7)
+
+            WellwayPuckCone()
+                .fill(Theme.darkBackground)
+                .frame(width: diameter * 0.34, height: diameter * 0.36)
+                .rotationEffect(.degrees(heading))
+                .offset(y: -diameter * 0.04)
+        }
+        .frame(width: diameter, height: diameter)
+    }
+}
+
+/// 航向锥：尖端朝上，围绕定位点中心旋转。
+struct WellwayPuckCone: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: rect.maxY),
+            control: CGPoint(x: rect.midX + rect.width * 0.42, y: rect.midY)
+        )
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.midX, y: rect.minY),
+            control: CGPoint(x: rect.midX - rect.width * 0.42, y: rect.midY)
+        )
+        path.closeSubpath()
+        return path
+    }
+}
+
+// MARK: - Banner（Uber Base：可关闭、单一动作、语义色）
+
+enum WellwayBannerKind {
+    case info
+    case success
+    case warning
+    case error
+
+    var icon: String {
+        switch self {
+        case .info: return "info.circle.fill"
+        case .success: return "checkmark.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        case .error: return "xmark.octagon.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .info: return Theme.textSecondary
+        case .success: return Theme.successText
+        case .warning: return Color(red: 0xB4 / 255, green: 0x64 / 255, blue: 0x00 / 255)
+        case .error: return Theme.danger
+        }
+    }
+}
+
+/// 页面内提示条：不打断内容，只说明状态并给出一个动作。
+/// 与 Snackbar 的分工：Banner 常驻在内容流里，Snackbar 浮在页面底部短暂出现。
+struct WellwayBanner: View {
+    var kind: WellwayBannerKind
+    var title: String
+    var message: String? = nil
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+    var onDismiss: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: kind.icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(kind.tint)
+                .frame(width: 24, height: 24)
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let message, !message.isEmpty {
+                    Text(message)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            if let actionTitle, let action {
+                Button(action: action) {
+                    Text(actionTitle)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .padding(.horizontal, 4)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(IconPressStyle(pressedOpacity: 0.5))
+                .padding(.vertical, -12)
+            }
+
+            if let onDismiss {
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(IconPressStyle(pressedOpacity: 0.5))
+                .padding(.vertical, -14)
+                .padding(.trailing, -12)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(kind.tint.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                .stroke(kind.tint.opacity(0.16), lineWidth: 1)
+        }
+    }
+}
+
+/// 浮层轻提示：12 圆角、16 内边距、24pt 图标盒、深色 96% 底。
+/// 与 Banner 的分工：Snackbar 浮在内容之上、短暂出现，不占文档流。
+struct WellwaySnackbar: View {
+    let text: String
+    var icon: String? = "checkmark"
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 24, height: 24)
+                    .background(.white.opacity(0.1))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+            }
+            Text(text)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.white)
+                .lineLimit(3)
+                .multilineTextAlignment(.leading)
+                .padding(.top, icon == nil ? 0 : 3)
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+                .fill(Color(red: 0.16, green: 0.17, blue: 0.19).opacity(0.96))
+        )
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - 选择控件
+
+/// 复选框：22pt 方块 + 48pt 行热区。选中用实心黑底白勾，不靠颜色单独表意。
+struct WellwayCheckbox: View {
+    @Binding var isOn: Bool
+    var title: String
+    var subtitle: String? = nil
+
+    var body: some View {
+        Button {
+            Haptics.selection()
+            isOn.toggle()
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
+                    .fill(isOn ? Theme.textPrimary : Color.clear)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
+                            .stroke(isOn ? Theme.textPrimary : Theme.chevron, lineWidth: 1.5)
+                    }
+                    .overlay {
+                        if isOn {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .frame(width: 22, height: 22)
+                    .padding(.top, 1)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.textPrimary)
+                        .multilineTextAlignment(.leading)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.textSecondary)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 10)
+            .frame(minHeight: WellwayLayout.hitTarget, alignment: .top)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowPressStyle())
+        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// 单选框：22pt 圆环 + 10pt 实心点。
+struct WellwayRadio: View {
+    @Binding var isOn: Bool
+    var title: String
+    var subtitle: String? = nil
+
+    var body: some View {
+        Button {
+            Haptics.selection()
+            isOn = true
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Circle()
+                    .stroke(isOn ? Theme.textPrimary : Theme.chevron, lineWidth: 1.5)
+                    .overlay {
+                        if isOn {
+                            Circle()
+                                .fill(Theme.textPrimary)
+                                .frame(width: 10, height: 10)
+                        }
+                    }
+                    .frame(width: 22, height: 22)
+                    .padding(.top, 1)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.textPrimary)
+                        .multilineTextAlignment(.leading)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.textSecondary)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 10)
+            .frame(minHeight: WellwayLayout.hitTarget, alignment: .top)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowPressStyle())
+        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// 展开/收起：标题行 56pt，右侧 chevron 旋转；内容只做纵向展开。
+struct WellwayAccordion<Content: View>: View {
+    let title: String
+    var subtitle: String? = nil
+    @Binding var isExpanded: Bool
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button {
+                withAnimation(Motion.standard) { isExpanded.toggle() }
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.textPrimary)
+                        if let subtitle {
+                            Text(subtitle)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.chevron)
+                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                }
+                .padding(.vertical, 14)
+                .frame(minHeight: 56)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(RowPressStyle())
+            .accessibilityAddTraits(isExpanded ? [.isButton, .isSelected] : .isButton)
+
+            if isExpanded {
+                content()
+                    .padding(.bottom, 16)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+}
+
+// MARK: - 数据展示
+
+/// 线性进度：6pt 轨道、圆角 3、单一语义色。
+struct WellwayProgressBar: View {
+    var value: Double
+    var tint: Color = Theme.textPrimary
+    var height: CGFloat = 6
+
+    private var clamped: Double { min(max(value, 0), 1) }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.lightField)
+                Capsule()
+                    .fill(tint)
+                    .frame(width: max(height, geo.size.width * clamped))
+            }
+        }
+        .frame(height: height)
+        .accessibilityElement()
+        .accessibilityLabel("进度")
+        .accessibilityValue("\(Int(clamped * 100))%")
+    }
+}
+
+enum WellwayStatusKind {
+    case neutral
+    case positive
+    case warning
+    case negative
+    case accent
+
+    var foreground: Color {
+        switch self {
+        case .neutral: return Theme.textSecondary
+        case .positive: return Theme.successText
+        case .warning: return Color(red: 0x8A / 255, green: 0x4D / 255, blue: 0x00 / 255)
+        case .negative: return Theme.danger
+        case .accent: return Theme.routeSignal
+        }
+    }
+}
+
+/// 状态胶囊：只用文字 + 语义色，不加边框，避免一屏到处是描边。
+struct WellwayStatusPill: View {
+    let text: String
+    var kind: WellwayStatusKind = .neutral
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(kind.foreground)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(kind.foreground.opacity(0.1))
+            .clipShape(Capsule())
+    }
+}
+
+/// 键值行：左标签右值，值为等宽数字时右对齐不跳动。
+struct WellwayKeyValueRow: View {
+    let label: String
+    let value: String
+    var valueColor: Color = Theme.textPrimary
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label)
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.textSecondary)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(valueColor)
+                .multilineTextAlignment(.trailing)
+        }
+        .frame(minHeight: 40)
+    }
+}
+
+/// 简单数据表：卡片内表头 + 行；只有表格内部允许发丝线。
+struct WellwayTable: View {
+    let columns: [String]
+    let rows: [[String]]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                ForEach(Array(columns.enumerated()), id: \.offset) { index, column in
+                    Text(column)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: index == 0 ? .leading : .trailing)
+                }
+            }
+            .padding(.vertical, 10)
+
+            Rectangle()
+                .fill(Theme.separator)
+                .frame(height: 1)
+
+            ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
+                HStack(spacing: 8) {
+                    ForEach(Array(row.enumerated()), id: \.offset) { index, cell in
+                        Text(cell)
+                            .font(.system(size: 13, weight: index == 0 ? .medium : .regular))
+                            .foregroundStyle(index == 0 ? Theme.textPrimary : Theme.textSecondary)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: index == 0 ? .leading : .trailing)
+                    }
+                }
+                .frame(height: 40)
+
+                if rowIndex < rows.count - 1 {
+                    Rectangle()
+                        .fill(Theme.hairline)
+                        .frame(height: 1)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+                .stroke(Theme.cardStroke, lineWidth: 1)
+        }
     }
 }

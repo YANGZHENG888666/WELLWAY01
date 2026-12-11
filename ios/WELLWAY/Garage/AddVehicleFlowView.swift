@@ -240,7 +240,7 @@ struct AddVehicleFlowView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
                 .background(Color.black)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 .opacity(isSaving ? 0.6 : 1)
             }
             .buttonStyle(SolidPressStyle())
@@ -358,7 +358,7 @@ private struct SelectedVehiclePhotoButton: View {
                         .resizable()
                         .scaledToFill()
                         .frame(width: 40, height: 40)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                         // 缩略图本身就是「再点可更换」的入口，加相机角标说明它可点
                         .overlay(alignment: .bottomTrailing) {
                             Image(systemName: "camera.fill")

@@ -420,7 +420,7 @@ struct RideInfoPanel: View {
     /// 与天气详情页同一套数据卡：白底、20pt 圆角、极浅描边和投影。
     /// 出发页底色是白色，如果只铺白卡会没有边界，所以这里保留一圈细描边。
     private var insightCardBackground: some View {
-        RoundedRectangle(cornerRadius: 20, style: .continuous)
+        RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
             .fill(
                 LinearGradient(
                     colors: [
@@ -432,7 +432,7 @@ struct RideInfoPanel: View {
                 )
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                     .stroke(Color.black.opacity(0.045), lineWidth: 1)
             )
             .shadow(color: Color.black.opacity(0.035), radius: 10, y: 3)
@@ -614,36 +614,60 @@ struct RideInfoPanel: View {
             withAnimation(.easeInOut(duration: 0.22)) { isExpanded = true }
             onExpand?()
         } label: {
-            VStack(alignment: .leading, spacing: isShortScreen ? 8 : 10) {
-                HStack(spacing: 4) {
-                    Spacer(minLength: 8)
-                    if !compact {
-                        Text("查看详情")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Theme.textSecondary)
+            // 折叠态沿用首页天气卡的可视化语言：大温度 + 区间徽标 + 温度曲线，
+            // 适宜度/路况收成两枚状态徽标。原来那套三列等分文字读起来像报表，
+            // 而且展开前看不到任何趋势。
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .bottom, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(summaryWeather.map { "\(Int($0.current.temperature2m.rounded()))°" } ?? "--")
+                            .font(NumericType.display(30))
+                            .foregroundStyle(summaryWeather == nil ? Theme.listGray : Theme.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+
+                        if let range = summaryRangeText {
+                            Text(range)
+                                .font(NumericType.display(9.5, bold: true))
+                                .foregroundStyle(summaryWeatherAccent)
+                                .lineLimit(1)
+                                .padding(.horizontal, 7)
+                                .frame(height: 19)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                        .fill(summaryWeatherAccent.opacity(0.10))
+                                )
+                        }
                     }
+                    .frame(height: 34, alignment: .bottom)
+
+                    Spacer(minLength: 0)
+
                     Image(systemName: "chevron.down")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(Theme.chevron)
+                        .padding(.bottom, 8)
                 }
 
-                if isShortScreen {
-                    // SE 上三列会顶到按钮栏，改成一条横向结论；空气与限行放在下一行。
-                    shortSummaryRow
-                    collapsedAuxiliaryRow
-                } else {
-                    MetricRowLayout {
-                        summaryWeatherColumn
-                        summaryDivider
-                        summarySuitabilityColumn
-                        summaryDivider
-                        summaryCongestionColumn
-                    }
+                Text(collapsedWeatherDetail)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .padding(.top, 2)
 
-                    collapsedAuxiliaryRow
+                if !isShortScreen {
+                    summaryTemperatureCurve
+                        .padding(.horizontal, -12)
+                        .padding(.top, 6)
                 }
+
+                collapsedStatusRow
+                    .padding(.top, isShortScreen ? 10 : 6)
             }
-            .padding(isShortScreen ? 12 : 14)
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 10)
             .background(insightCardBackground)
             .contentShape(Rectangle())
             // 同路线卡：无障碍修饰放在 label 内，避免 Button 自己再生成一条。
@@ -652,6 +676,220 @@ struct RideInfoPanel: View {
             .accessibilityHint("查看完整详情")
         }
         .buttonStyle(CardPressStyle(scale: 0.98))
+    }
+
+    private var summaryWeatherAccent: Color {
+        Color(red: 0.17, green: 0.41, blue: 0.76)
+    }
+
+    /// 卡片里只写「哪里的天气 + 现象 + 体感」，地名收成两个字，
+    /// 免得一行被「目的地天气 · 多云 · 体感 22°」挤到省略号。
+    private var collapsedWeatherDetail: String {
+        guard let weather = summaryWeather else { return "待更新" }
+        let place = destWeather != nil ? "目的地" : "当前"
+        let feel = Int(weather.current.apparentTemperature.rounded())
+        guard let phenomenon = summaryWeatherStyle?.text, !phenomenon.isEmpty else {
+            return "\(place) 体感\(feel)°"
+        }
+        return "\(place) \(phenomenon) 体感\(feel)°"
+    }
+
+    /// 与首页同一条曲线：过去 4 小时 + 未来 5 小时，当前点带虚线引导。
+    private var summaryCurve: (temps: [Double], currentIndex: Int)? {
+        guard let weather = summaryWeather else { return nil }
+        let head = Array((weather.pastHourly ?? []).map(\.temp).suffix(4))
+        let tail = Array((weather.hourly ?? []).map(\.temp).prefix(9 - head.count))
+        let temps = head + tail
+        guard temps.count >= 2 else { return nil }
+        return (temps, min(max(head.count, 0), temps.count - 1))
+    }
+
+    private var summaryRangeText: String? {
+        guard let curve = summaryCurve,
+              let low = curve.temps.min(),
+              let high = curve.temps.max(),
+              high - low >= 1 else { return nil }
+        return "\(Int(low.rounded()))°–\(Int(high.rounded()))°"
+    }
+
+    private var collapsedStatusRow: some View {
+        HStack(spacing: 6) {
+            if let score = summaryScore {
+                summaryStatusBadge("适宜 \(score) \(Suitability.shortLabel(score))",
+                                   tint: scoreColor(score))
+            } else {
+                summaryStatusBadge("适宜度 --", tint: Theme.listGray)
+            }
+
+            summaryStatusBadge("路况 \(Congestion.short(congestionLevel))",
+                               tint: Congestion.levelColor(congestionLevel),
+                               showsLeadDot: true)
+
+            if let aqi = currentAQI {
+                Text("空气 \(aqi) \(AirQualityVisuals.level(aqi))")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 3) {
+                Image(systemName: "nosign")
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text("限行")
+                    .font(.system(size: 10.5, weight: .medium))
+            }
+            .foregroundStyle(Theme.textSecondary)
+            .fixedSize()
+        }
+    }
+
+    /// 徽标底色只用 10% 的语义色，和首页温度区间徽标同一档；
+    /// 好状态用绿、提醒用琥珀，文字本身仍可读。
+    private func summaryStatusBadge(_ text: String,
+                                    tint: Color,
+                                    showsLeadDot: Bool = false) -> some View {
+        HStack(spacing: 3) {
+            if showsLeadDot {
+                Circle()
+                    .fill(tint)
+                    .frame(width: 4.5, height: 4.5)
+            }
+            Text(text)
+                .font(.system(size: 9.5, weight: .semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 7)
+        .frame(height: 19)
+        .background(
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                .fill(tint.opacity(0.10))
+        )
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private var summaryTemperatureCurve: some View {
+        if let curve = summaryCurve {
+            GeometryReader { geo in
+                let points = summaryCurvePoints(curve.temps, size: geo.size)
+                let baseline = geo.size.height - 2
+                ZStack(alignment: .topLeading) {
+                    summaryCurveArea(points, baseline: baseline)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(red: 0.20, green: 0.46, blue: 0.82).opacity(0.28),
+                                         Color(red: 0.20, green: 0.46, blue: 0.82).opacity(0.012)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+
+                    summaryCurvePath(points)
+                        .stroke(
+                            LinearGradient(
+                                colors: [Color(red: 0.35, green: 0.60, blue: 0.93),
+                                         Color(red: 0.11, green: 0.34, blue: 0.70)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            style: StrokeStyle(lineWidth: 1.9, lineCap: .round, lineJoin: .round)
+                        )
+
+                    if points.indices.contains(curve.currentIndex) {
+                        let dot = points[curve.currentIndex]
+                        Path { guide in
+                            guide.move(to: CGPoint(x: dot.x, y: dot.y + 6))
+                            guide.addLine(to: CGPoint(x: dot.x, y: baseline))
+                        }
+                        .stroke(
+                            summaryWeatherAccent.opacity(0.24),
+                            style: StrokeStyle(lineWidth: 1, dash: [2, 3])
+                        )
+
+                        Circle()
+                            .fill(summaryWeatherAccent.opacity(0.13))
+                            .frame(width: 14, height: 14)
+                            .position(dot)
+                        Circle()
+                            .fill(Color.white)
+                            .overlay(Circle().stroke(summaryWeatherAccent, lineWidth: 2))
+                            .frame(width: 7.5, height: 7.5)
+                            .position(dot)
+                    }
+                }
+            }
+            .frame(height: 38)
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: 0.90),
+                        .init(color: .black.opacity(0.05), location: 1)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+            .accessibilityHidden(true)
+        } else {
+            HStack(spacing: 6) {
+                Capsule()
+                    .fill(Color.black.opacity(0.07))
+                    .frame(height: 1)
+                Text("待更新")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(Theme.textTertiary)
+                Capsule()
+                    .fill(Color.black.opacity(0.07))
+                    .frame(height: 1)
+            }
+            .frame(height: 30)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func summaryCurvePoints(_ temps: [Double], size: CGSize) -> [CGPoint] {
+        guard let low = temps.min(), let high = temps.max(), temps.count > 1 else { return [] }
+        let span = max(high - low, 0.8)
+        let left: CGFloat = 2
+        let right = max(left + 1, size.width - 2)
+        let top: CGFloat = 4
+        let bottom = max(top + 1, size.height - 3)
+        return temps.enumerated().map { index, temp in
+            let x = left + CGFloat(index) / CGFloat(temps.count - 1) * (right - left)
+            let y = top + (1 - CGFloat((temp - low) / span)) * (bottom - top)
+            return CGPoint(x: x, y: y)
+        }
+    }
+
+    private func summaryCurvePath(_ points: [CGPoint]) -> Path {
+        var path = Path()
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        guard points.count > 1 else { return path }
+        for index in 0..<(points.count - 1) {
+            let p0 = points[max(0, index - 1)]
+            let p1 = points[index]
+            let p2 = points[index + 1]
+            let p3 = points[min(points.count - 1, index + 2)]
+            let c1 = CGPoint(x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6)
+            let c2 = CGPoint(x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6)
+            path.addCurve(to: p2, control1: c1, control2: c2)
+        }
+        return path
+    }
+
+    private func summaryCurveArea(_ points: [CGPoint], baseline: CGFloat) -> Path {
+        var path = summaryCurvePath(points)
+        guard let first = points.first, let last = points.last else { return path }
+        path.addLine(to: CGPoint(x: last.x, y: baseline))
+        path.addLine(to: CGPoint(x: first.x, y: baseline))
+        path.closeSubpath()
+        return path
     }
 
     private var shortSummaryRow: some View {
@@ -971,7 +1209,7 @@ struct RideInfoPanel: View {
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                         .fill(
                             LinearGradient(
                                 colors: [style.tint.opacity(0.16), Color.white],
@@ -981,7 +1219,7 @@ struct RideInfoPanel: View {
                         )
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                         .stroke(Color.black.opacity(0.045), lineWidth: 1)
                 )
                 .shadow(color: Color.black.opacity(0.03), radius: 10, y: 3)

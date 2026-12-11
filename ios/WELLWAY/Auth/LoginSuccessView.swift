@@ -37,7 +37,7 @@ struct LoginSuccessView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
                     .background(Color.black)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
             }
             .buttonStyle(SolidPressStyle())
             .padding(.horizontal, 20)

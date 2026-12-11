@@ -42,11 +42,11 @@ struct RouteMapAnimationView: View {
             }
         }
         .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         // 纯视觉：不解码会把资源名「MapCardPoster」念出来。
         .accessibilityHidden(true)
         .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                 .stroke(Color.black.opacity(0.08), lineWidth: 1)
         }
     }

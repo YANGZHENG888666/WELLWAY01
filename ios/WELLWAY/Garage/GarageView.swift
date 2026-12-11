@@ -413,7 +413,7 @@ private struct GarageSkeletonView: View {
         // 底部主行动在真实首页是 safeAreaInset 常驻按钮：骨架缺了这一块，
         // 数据到达时页面底部会突然「长」出一个黑色按钮，落差比内容块更明显。
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                 .fill(block)
                 .frame(height: 52)
                 .padding(.horizontal, 20)
@@ -442,14 +442,14 @@ private struct GarageSkeletonView: View {
     /// 与真实首页「上次骑行」加载占位同构：64pt 缩略图 + 两行文字块
     private var lastRidePlaceholder: some View {
         HStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                 .fill(Theme.lightField)
                 .frame(width: 64, height: 64)
             VStack(alignment: .leading, spacing: 7) {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
                     .fill(block)
                     .frame(width: 120, height: 12)
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
                     .fill(block.opacity(0.6))
                     .frame(width: 74, height: 10)
             }
@@ -468,6 +468,6 @@ private struct GarageSkeletonView: View {
     private func bar(width: CGFloat, height: CGFloat) -> some View {
         block
             .frame(width: width, height: height)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
     }
 }

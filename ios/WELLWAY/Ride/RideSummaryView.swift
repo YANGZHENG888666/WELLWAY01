@@ -173,7 +173,7 @@ struct RideSummaryView: View {
         }
         .padding(12)
         .background(Theme.danger.opacity(0.06))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
     }
 
     /// 统一的「重试同步」入口：成功就撤掉提示，失败留下明确回执
@@ -267,19 +267,9 @@ struct RideSummaryView: View {
 
     private func trackCard(width: CGFloat) -> some View {
         let height: CGFloat = trackCardHeight
-        let points = trackUnitPoints(coordinates: summary.track)
-        return ZStack {
-            Theme.darkCard
-            TrackPreview(
-                unitPoints: points,
-                trackRect: CGRect(x: 26, y: 26, width: max(width - 52, 60), height: height - 52),
-                startDot: CGPoint(x: 34, y: height - 40),
-                endDot: CGPoint(x: width - 40, y: 40),
-                dotSize: 10
-            )
-        }
+        return RideSummaryTrackMap(track: summary.track)
         .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
     }
 
     /// 未记录 GPS 轨迹时，用路线打卡点的真实坐标画一条虚线示意，避免页面出现大片空白
@@ -369,7 +359,7 @@ struct RideSummaryView: View {
                 .padding(.bottom, compact ? 8 : 12)
         }
         .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
     }
 
     // MARK: - 数据卡
@@ -426,41 +416,50 @@ struct RideSummaryView: View {
         let moments = encounterMoments
         let sameCount = moments.filter { $0.direction == .same }.count
         let oppositeCount = moments.filter { $0.direction == .opposite }.count
-        let preview = Array(moments.prefix(4))
+        let preview = Array(moments.prefix(3))
+        let avatarSize: CGFloat = 36
+        let avatarSpacing: CGFloat = -10
+        let previewWidth = avatarSize + CGFloat(max(preview.count - 1, 0)) * (avatarSize + avatarSpacing)
 
         return Button {
             showEncounter = true
         } label: {
-            HStack(spacing: 14) {
-                ZStack(alignment: .leading) {
+            HStack(spacing: 12) {
+                HStack(spacing: avatarSpacing) {
                     ForEach(Array(preview.enumerated()), id: \.element.id) { index, moment in
-                        RideEncounterPreviewAvatar(profile: moment.profile, direction: moment.direction)
-                            .offset(x: CGFloat(index) * 22)
+                        RideEncounterPreviewAvatar(
+                            profile: moment.profile,
+                            direction: moment.direction,
+                            size: avatarSize
+                        )
                             .zIndex(Double(preview.count - index))
                     }
                 }
-                .frame(width: min(86, 20 + CGFloat(preview.count) * 22 + 8), height: 48)
+                .frame(width: max(previewWidth, avatarSize), alignment: .leading)
+                .clipped()
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 7) {
                         Text("本次相遇")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(Theme.textPrimary)
+                            .fixedSize()
                         Text("\(moments.count) 人")
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(Theme.successText)
                             .padding(.horizontal, 7)
                             .frame(height: 20)
                             .background(Capsule().fill(Theme.success.opacity(0.12)))
+                            .fixedSize()
                     }
-                    Text("同向 \(sameCount) · 对向 \(oppositeCount) · 沿路线回看这次遇到的人")
+                    Text("同向 \(sameCount)，对向 \(oppositeCount)")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.78)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
 
-                Spacer(minLength: 4)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Theme.chevron)
@@ -469,9 +468,9 @@ struct RideSummaryView: View {
             .padding(.vertical, 13)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                     .stroke(Color.black.opacity(0.055), lineWidth: 1)
             )
         }
@@ -854,7 +853,7 @@ struct RideSummaryView: View {
                     }
                     .frame(width: 52, height: 52)
                     .background(Theme.lightField)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 }
                 .buttonStyle(CardPressStyle(scale: 0.94))
                 .disabled(isPreparingShare)
@@ -873,7 +872,7 @@ struct RideSummaryView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
                         .background(Color.black)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 }
                 .buttonStyle(SolidPressStyle())
             }
@@ -1109,7 +1108,7 @@ struct BadgeEarnedView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
                     .background(Theme.primary)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
             }
             .buttonStyle(SolidPressStyle())
             .padding(.horizontal, 20)
@@ -1211,6 +1210,59 @@ struct BadgeEarnedView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+}
+
+
+/// 骑行总结的轨迹卡：真实地图底图 + 描边轨迹 + 起终点。
+/// 快照未回来时只给中性占位，不画一条脱离地图的假路线。
+private struct RideSummaryTrackMap: View {
+    let track: [CLLocationCoordinate2D]
+
+    @State private var image: UIImage?
+
+    private var validTrack: [CLLocationCoordinate2D] {
+        guard !track.isEmpty else { return [] }
+        return track.filter { abs($0.latitude) <= 90 && abs($0.longitude) <= 180 }
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            ZStack {
+                Theme.bandBackground
+
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    VStack(spacing: 6) {
+                        Image(systemName: "map")
+                            .font(.system(size: 17, weight: .medium))
+                        Text(validTrack.count >= 2 ? "地图加载中" : "本次没有记录到轨迹")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(Theme.textTertiary)
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .clipped()
+            .task(id: taskKey(for: size)) {
+                guard image == nil, validTrack.count >= 2, size.width >= 24, size.height >= 24 else { return }
+                image = await RideTrackMapSnapshot.render(
+                    track: validTrack,
+                    size: size,
+                    showsEndpointLabels: true
+                )
+            }
+        }
+    }
+
+    private func taskKey(for size: CGSize) -> String {
+        guard let first = validTrack.first, let last = validTrack.last else { return "empty" }
+        return "\(Int(size.width))x\(Int(size.height))-\(validTrack.count)-"
+            + "\(first.latitude),\(first.longitude)-\(last.latitude),\(last.longitude)"
+    }
 }
 
 

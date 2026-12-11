@@ -369,11 +369,26 @@ final class GarageService {
             do {
                 let data = try await client.storage.from("vehicle-photos").download(path: vehicle.photoUrl!)
                 if let image = UIImage(data: data) {
-                    photos[vehicle.id] = image
+                    // 用户相册原图动辄 4000×3000，作为首页分页里的图层会占掉
+                    // 大量纹理内存，横滑时还要逐帧缩放合成。统一降到 1600px，
+                    // 详情页放大看仍然够用。
+                    photos[vehicle.id] = Self.downscaledPhoto(image, maxDimension: 1_600)
                 }
             } catch {
                 // 私有照片偶尔下载失败，忽略
             }
+        }
+    }
+
+    private static func downscaledPhoto(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
+        let longest = max(image.size.width, image.size.height)
+        guard longest > maxDimension else { return image }
+        let scale = maxDimension / longest
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
         }
     }
 

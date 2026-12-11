@@ -457,7 +457,7 @@ struct VehiclePickerView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
                     .background(Color.black)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
             }
             .buttonStyle(SolidPressStyle())
             .padding(.horizontal, 20)
@@ -584,7 +584,7 @@ struct VehiclePickerView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
                         .background(primaryDisabled ? Theme.lightField : Color.black)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                     }
                     .buttonStyle(SolidPressStyle())
                     .allowsHitTesting(!primaryDisabled && !primaryLoading)
@@ -643,7 +643,7 @@ struct VehicleSelectField: View {
             }
             .padding(12)
             .background(Theme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         }
         .fullScreenCover(isPresented: $showPicker) {
             VehiclePickerView(garage: garage, selectedModelId: $modelId)

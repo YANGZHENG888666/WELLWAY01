@@ -1,21 +1,13 @@
 import SwiftUI
 
-/// App 内统一弹窗(替代系统 alert / confirmationDialog):
-/// 半透明遮罩 + 白色圆角卡片(标题 / 说明)+ 纵向按钮列表 + 底部取消按钮
+/// App 内统一弹窗(替代系统 alert / confirmationDialog)。
+/// Uber Base 语义：居中 Dialog，不是底部 Sheet；圆角 16、内边距 16、
+/// 标题到按钮 24、按钮间距 8，最多四个动作，不画分割线。
 struct WellwayDialogButton: Identifiable {
     let id = UUID()
     let title: String
     var role: WellwayButtonRole = .primary
     let action: () -> Void
-}
-
-enum WellwayButtonRole {
-    /// 黑色加粗(主操作)
-    case primary
-    /// 红色(危险操作)
-    case destructive
-    /// 常规黑色(次操作)
-    case plain
 }
 
 private struct WellwayDialogModifier: ViewModifier {
@@ -28,132 +20,159 @@ private struct WellwayDialogModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         // 用透明全屏呈现而不是 overlay：TabView 的浮动 Tab 栏绘制在页面内容之上，
-        // 页面内 overlay 出来的面板底部会被 Tab 栏压住（「暂时跳过」这类最后一颗按钮被切掉一半）。
-        // 模态呈现能盖住 Tab 栏，背景透明所以外观与之前一致。
+        // 页面内 overlay 出来的面板会被 Tab 栏压住。
         content.fullScreenCover(isPresented: $isPresented) {
-            ZStack(alignment: .bottom) {
-                Color.black.opacity(0.35)
-                    .ignoresSafeArea()
-                    .onTapGesture { dismiss() }
-
-                panel
-            }
+            WellwayDialogPanel(
+                isPresented: $isPresented,
+                title: title,
+                message: message,
+                buttons: buttons,
+                showsCancel: showsCancel,
+                onCancel: onCancel
+            )
             .presentationBackground(.clear)
+        }
+    }
+}
+
+private struct WellwayDialogPanel: View {
+    @Binding var isPresented: Bool
+    var title: String
+    var message: String?
+    var buttons: [WellwayDialogButton]
+    var showsCancel: Bool
+    var onCancel: (() -> Void)?
+
+    @State private var appeared = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.4)
+                .ignoresSafeArea()
+                .opacity(appeared ? 1 : 0)
+                .onTapGesture { dismiss() }
+
+            panel
+                .opacity(appeared ? 1 : 0)
+                .scaleEffect(appeared || reduceMotion ? 1 : 0.96)
+        }
+        .onAppear {
+            withAnimation(reduceMotion ? Motion.instant : Motion.standard) {
+                appeared = true
+            }
         }
     }
 
     private var panel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Capsule()
-                .fill(Theme.separator)
-                .frame(width: 40, height: 5)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 10)
-                .padding(.bottom, 16)
-
             Text(title)
-                .font(.system(size: 22, weight: .bold))
+                .font(.system(size: 20, weight: .bold))
                 .foregroundStyle(Theme.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if let message {
+            if let message, !message.isEmpty {
                 Text(message)
-                    .font(.system(size: 13))
+                    .font(.system(size: 14))
                     .foregroundStyle(Theme.textSecondary)
                     .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 8)
             }
 
-            // 只有一个按钮的提示框（「知道了」）里那个按钮就是主行动，
-            // 不能因为角色写成 plain 就变成浅灰次要按钮。
-            let singleButton = buttons.count == 1
-            let filled = singleButton ? buttons : buttons.filter { $0.role != .plain }
-            let outlined = singleButton ? [] : buttons.filter { $0.role == .plain }
-
-            VStack(spacing: 10) {
-                ForEach(filled) { button in
+            VStack(spacing: 8) {
+                ForEach(filledButtons) { button in
                     Button {
                         dismiss()
                         button.action()
                     } label: {
                         Text(button.title)
                             .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .lineLimit(1)
                             .frame(maxWidth: .infinity)
                             .frame(height: 52)
-                            .background(color(for: button.role))
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    .buttonStyle(SolidPressStyle())
+                    .buttonStyle(WellwayButtonStyle(button.role, size: .large))
+                }
+
+                ForEach(textButtons) { button in
+                    Button {
+                        dismiss()
+                        button.action()
+                    } label: {
+                        Text(button.title)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.textSecondary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 48)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(IconPressStyle(pressedOpacity: 0.5))
+                }
+
+                if showsCancel {
+                    Button {
+                        dismiss()
+                        onCancel?()
+                    } label: {
+                        Text("取消")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.textSecondary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 48)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(IconPressStyle(pressedOpacity: 0.5))
                 }
             }
-            .padding(.top, 22)
-
-            // 次行动与取消统一成 50pt 文字行（发丝线分隔），只有主行动是实心色块：
-            // 两个同尺寸实心块堆叠会把「取消」挤成第三个按钮，层级全平。
-            if !outlined.isEmpty || showsCancel {
-                divider.padding(.top, filled.isEmpty ? 14 : 8)
-
-                VStack(spacing: 0) {
-                    ForEach(outlined) { button in
-                        Button {
-                            dismiss()
-                            button.action()
-                        } label: {
-                            textRow(button.title, color: Theme.textPrimary)
-                        }
-                        .buttonStyle(RowPressStyle())
-
-                        divider
-                    }
-
-                    if showsCancel {
-                        Button {
-                            dismiss()
-                            onCancel?()
-                        } label: {
-                            textRow("取消", color: Theme.textSecondary)
-                        }
-                        .buttonStyle(RowPressStyle())
-                    }
-                }
-            }
+            .padding(.top, 24)
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 16)
-        .frame(maxWidth: .infinity)
+        .padding(20)
+        .frame(maxWidth: 360)
         .background {
-            UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.dialog, style: .continuous)
                 .fill(Color.white)
-                .ignoresSafeArea(edges: .bottom)
         }
-        .transition(.move(edge: .bottom))
+        .overlay {
+            RoundedRectangle(cornerRadius: Radius.dialog, style: .continuous)
+                .stroke(Theme.separator.opacity(0.6), lineWidth: 0.5)
+        }
+        .padding(.horizontal, 32)
+        .shadow(color: .black.opacity(0.12), radius: 28, y: 12)
     }
 
-    private func textRow(_ title: String, color: Color) -> some View {
-        Text(title)
-            .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(color)
-            .frame(maxWidth: .infinity)
-            .frame(height: 50)
-            .contentShape(Rectangle())
+    /// 只在“单按钮”时把 plain 提升成主行动；
+    /// 多按钮时 plain / tertiary 走底部文字行，避免一屏三个实心块。
+    private var isSingleButton: Bool { buttons.count == 1 }
+
+    private var filledButtons: [WellwayDialogButton] {
+        let filled = isSingleButton
+            ? buttons
+            : buttons.filter { $0.role != .plain && $0.role != .tertiary }
+        return filled.sorted { rank($0.role) < rank($1.role) }
     }
 
-    private var divider: some View {
-        Rectangle().fill(Theme.separator).frame(height: 1)
+    private var textButtons: [WellwayDialogButton] {
+        guard !isSingleButton else { return [] }
+        return buttons
+            .filter { $0.role == .plain || $0.role == .tertiary }
+            .filter { $0.title != "取消" }
     }
 
-    private func color(for role: WellwayButtonRole) -> Color {
+    private func rank(_ role: WellwayButtonRole) -> Int {
         switch role {
-        case .primary: return .black
-        case .destructive: return Theme.danger
-        case .plain: return Theme.textPrimary
+        case .destructive: return 0
+        case .secondary, .onDarkSecondary: return 1
+        case .primary, .onDarkPrimary: return 2
+        case .tertiary, .plain: return 3
         }
     }
 
     private func dismiss() {
-        withAnimation(.easeOut(duration: 0.2)) { isPresented = false }
+        withAnimation(Motion.standard) { appeared = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (reduceMotion ? 0.01 : 0.18)) {
+            isPresented = false
+        }
     }
 }
 
@@ -202,8 +221,6 @@ private struct WellwayPromptModifier: ViewModifier {
     var onConfirm: () -> Void
 
     func body(content: Content) -> some View {
-        // 与 wellwayDialog 一致走全屏呈现：Tab 根页面（「我的」）上的浮层会被
-        // 悬浮 Tab 胶囊压住，面板底部「取消」整行落在胶囊后面，点不到。
         content.fullScreenCover(isPresented: $isPresented) {
             WellwayPromptPanel(
                 isPresented: $isPresented,
@@ -213,6 +230,7 @@ private struct WellwayPromptModifier: ViewModifier {
                 confirmTitle: confirmTitle,
                 onConfirm: onConfirm
             )
+            .presentationBackground(.clear)
         }
     }
 }
@@ -230,29 +248,28 @@ private struct WellwayPromptPanel: View {
     /// 弹窗唯一目的就是改名：出现即聚焦，省掉一次点击。
     @FocusState private var fieldFocused: Bool
     @State private var didAutoFocus = false
+    @State private var appeared = false
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Color.black.opacity(0.35)
+        ZStack {
+            Color.black.opacity(0.4)
                 .ignoresSafeArea()
+                .opacity(appeared ? 1 : 0)
                 .onTapGesture { dismiss() }
 
             panel
+                .opacity(appeared ? 1 : 0)
+                .scaleEffect(appeared ? 1 : 0.96)
         }
-        .presentationBackground(.clear)
+        .onAppear {
+            withAnimation(Motion.standard) { appeared = true }
+        }
     }
 
     private var panel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Capsule()
-                .fill(Theme.separator)
-                .frame(width: 40, height: 5)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 10)
-                .padding(.bottom, 16)
-
             Text(title)
-                .font(.system(size: 22, weight: .bold))
+                .font(.system(size: 20, weight: .bold))
                 .foregroundStyle(Theme.textPrimary)
 
             TextField(placeholder, text: $text)
@@ -261,59 +278,65 @@ private struct WellwayPromptPanel: View {
                 .padding(.horizontal, 14)
                 .frame(height: 52)
                 .background(Theme.lightField)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .padding(.top, 18)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.field, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: Radius.field, style: .continuous)
+                        .stroke(fieldFocused ? Theme.textPrimary.opacity(0.4) : Color.clear, lineWidth: 1)
+                }
+                .padding(.top, 20)
 
-            Button {
-                dismiss()
-                onConfirm()
-            } label: {
-                Text(confirmTitle)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .background(Color.black)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(spacing: 8) {
+                Button {
+                    dismiss()
+                    onConfirm()
+                } label: {
+                    Text(confirmTitle)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 52)
+                }
+                .buttonStyle(WellwayButtonStyle(.primary, size: .large))
+
+                Button {
+                    dismiss()
+                } label: {
+                    Text("取消")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(IconPressStyle(pressedOpacity: 0.5))
             }
-            .buttonStyle(SolidPressStyle())
-            .padding(.top, 18)
-
-            Rectangle()
-                .fill(Theme.separator)
-                .frame(height: 1)
-                .padding(.top, 6)
-
-            Button {
-                dismiss()
-            } label: {
-                Text("取消")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.textSecondary)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 50)
-            }
-            .buttonStyle(SolidPressStyle())
+            .padding(.top, 24)
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 22)
-        .frame(maxWidth: .infinity)
+        .padding(20)
+        .frame(maxWidth: 360)
         .background {
-            UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.dialog, style: .continuous)
                 .fill(Color.white)
-                .ignoresSafeArea(edges: .bottom)
         }
+        .overlay {
+            RoundedRectangle(cornerRadius: Radius.dialog, style: .continuous)
+                .stroke(Theme.separator.opacity(0.6), lineWidth: 0.5)
+        }
+        .padding(.horizontal, 32)
+        .shadow(color: .black.opacity(0.12), radius: 28, y: 12)
         .task {
             guard !didAutoFocus else { return }
             didAutoFocus = true
-            // 等全屏转场落位后再聚焦，否则首帧设置会被键盘服务忽略。
-            try? await Task.sleep(for: .milliseconds(450))
+            try? await Task.sleep(for: .milliseconds(420))
             fieldFocused = true
         }
     }
 
     private func dismiss() {
-        isPresented = false
+        withAnimation(Motion.standard) { appeared = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+            isPresented = false
+        }
     }
 }
 

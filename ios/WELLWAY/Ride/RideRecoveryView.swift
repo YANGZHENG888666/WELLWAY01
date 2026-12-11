@@ -141,7 +141,7 @@ struct RideRecoveryView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(Theme.lightField)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
     }
 
     private func errorBlock(_ text: String) -> some View {
@@ -166,7 +166,7 @@ struct RideRecoveryView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(Theme.lightField)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
     }
 
     private var actionBar: some View {
@@ -258,7 +258,7 @@ struct RideRecoveryView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 54)
             .background(Theme.primary)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         }
         .buttonStyle(SolidPressStyle())
         .disabled(isSaving)

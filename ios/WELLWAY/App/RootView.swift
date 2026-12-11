@@ -40,6 +40,8 @@ struct RootView: View {
             LoginSuccessView(onEnter: {})
         } else if LaunchArguments.all.contains("-login") {
             AuthView()
+        } else if LaunchArguments.all.contains("-components") {
+            ComponentGalleryView()
         } else if LaunchArguments.all.contains("-gallery") {
             DesignGalleryView()
         } else if LaunchArguments.all.contains("-summary") {
@@ -526,29 +528,20 @@ struct MainTabView: View {
         }
         .overlay(alignment: .bottom) {
             if let toastText {
-                HStack(spacing: 6) {
-                    if let toastIcon {
-                        Image(systemName: toastIcon)
-                            .font(.system(size: 11, weight: .bold))
-                    }
-                    Text(toastText)
-                        .font(.system(size: 13, weight: .medium))
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Color.black.opacity(0.88))
-                .clipShape(Capsule())
+                WellwaySnackbar(text: toastText, icon: toastIcon)
                 // 让开底部悬浮 Tab 胶囊，同时和主按钮留出呼吸距离。
-                // 126pt 只够让开 Tab 栏，车库首屏的「开始骑行」会顶到气泡下沿；
-                // 这里按「按钮上沿再留 12pt」取值。
+                .padding(.horizontal, 16)
                 .padding(.bottom, 156)
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                .transition(.asymmetric(
+                    insertion: .opacity
+                        .combined(with: .move(edge: .bottom))
+                        .animation(Motion.snackbar),
+                    removal: .opacity.animation(Motion.snackbar)
+                ))
                 .allowsHitTesting(false)
                 .zIndex(60)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: toastText)
     }
 
     /// 全局轻提示：同一时刻只保留最新一条
@@ -556,9 +549,25 @@ struct MainTabView: View {
         toastWork?.cancel()
         toastText = text
         toastIcon = icon
-        let work = DispatchWorkItem { toastText = nil }
+
+        // Uber Base：1 行 3s、2 行 5s、3 行 7s。用实际排版行数而不是字数，
+        // 中英文混排、长句换行时长度才准。
+        let width = max(160, UIScreen.main.bounds.width - 32 - 32 - 30)
+        let font = UIFont.systemFont(ofSize: 13, weight: .medium)
+        let rect = (text as NSString).boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font],
+            context: nil
+        )
+        let lines = max(1, Int(ceil(rect.height / font.lineHeight)))
+        let seconds: Double = lines <= 1 ? 3 : (lines == 2 ? 5 : 7)
+
+        let work = DispatchWorkItem {
+            withAnimation(Motion.instant) { toastText = nil }
+        }
         toastWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.4, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
     /// 首页为深色页面，其余页面为浅色：Tab 栏配色跟随当前 Tab

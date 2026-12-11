@@ -74,6 +74,8 @@ final class RideService: NSObject, CLLocationManagerDelegate {
     private(set) var durationS: Int = 0
     private(set) var lastLat: Double?
     private(set) var lastLng: Double?
+    /// 只读航向，供地图定位点旋转；不参与 @Observable 逐秒刷新。
+    var currentBearing: Double? { lastBearing }
     private(set) var track: [CLLocationCoordinate2D] = []
     private(set) var checkedCheckpointIds: Set<Int> = []
     private(set) var isSaving = false

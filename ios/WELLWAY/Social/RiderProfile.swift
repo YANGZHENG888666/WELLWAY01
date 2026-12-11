@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - 匿名骑手档案
 
@@ -258,26 +259,191 @@ struct RiderSeededGenerator {
 
 // MARK: - 头像
 
+/// 匿名头像不再用「渐变圆 + SF Symbol」：几何符号一眼就是占位图，
+/// 放在相遇、关注列表和地图节点里都缺少「这是一个人」的直觉。
+/// 这里用 Core Graphics 画一个戴头盔的骑手半身像：
+/// 肩膀 / 脖颈 / 脸 / 头盔 / 风镜 / 下颌带，全部由预设色板决定，
+/// 不读取任何照片，也不暴露真实身份。位图按「色板 + 尺寸」缓存。
+enum RiderPortraitRenderer {
+    private static let cache = NSCache<NSString, UIImage>()
+
+    static func image(for style: RiderAvatarStyle, diameter: CGFloat) -> UIImage {
+        let side = max(10, diameter.rounded(.up))
+        let key = "\(style.rawValue)-\(Int((side * 3).rounded()))" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side))
+        let image = renderer.image { context in
+            draw(style: style, side: side, context: context.cgContext)
+        }
+        cache.setObject(image, forKey: key)
+        return image
+    }
+
+    private static func draw(style: RiderAvatarStyle, side s: CGFloat, context ctx: CGContext) {
+        let helmet = UIColor(style.gradient[0])
+        let jacket = UIColor(style.gradient[1])
+        let helmetShade = helmet.darkened(0.78)
+        let jacketShade = jacket.darkened(0.76)
+        let backdrop = UIColor.white.mixed(with: jacket, amount: 0.12)
+        let backdropDeep = UIColor.white.mixed(with: jacket, amount: 0.26)
+        let skin = UIColor(red: 0.95, green: 0.79, blue: 0.66, alpha: 1)
+        let skinShade = UIColor(red: 0.88, green: 0.69, blue: 0.56, alpha: 1)
+        let visor = UIColor(red: 0.09, green: 0.11, blue: 0.14, alpha: 0.95)
+        let feature = UIColor(red: 0.24, green: 0.16, blue: 0.12, alpha: 0.9)
+
+        func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+            CGRect(x: x * s, y: y * s, width: w * s, height: h * s)
+        }
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: x * s, y: y * s)
+        }
+
+        ctx.saveGState()
+        UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: s, height: s)).addClip()
+
+        // 底色：一点色板的浅色晕染，让头像在白色列表里仍有边界。
+        backdrop.setFill()
+        UIBezierPath(rect: CGRect(x: 0, y: 0, width: s, height: s)).fill()
+        backdropDeep.setFill()
+        UIBezierPath(ovalIn: rect(0.12, 0.62, 0.76, 0.56)).fill()
+
+        // 肩膀 / 骑行外套
+        let shoulders = UIBezierPath(ovalIn: rect(-0.03, 0.735, 1.06, 0.60))
+        jacket.setFill()
+        shoulders.fill()
+
+        // 领口
+        let collar = UIBezierPath(roundedRect: rect(0.355, 0.700, 0.29, 0.105),
+                                  cornerRadius: 0.045 * s)
+        jacketShade.setFill()
+        collar.fill()
+
+        // 脖颈
+        skinShade.setFill()
+        UIBezierPath(roundedRect: rect(0.425, 0.575, 0.15, 0.20), cornerRadius: 0.055 * s).fill()
+
+        // 耳朵
+        skin.setFill()
+        UIBezierPath(ovalIn: rect(0.262, 0.455, 0.078, 0.096)).fill()
+        UIBezierPath(ovalIn: rect(0.660, 0.455, 0.078, 0.096)).fill()
+
+        // 脸
+        let face = UIBezierPath(ovalIn: rect(0.292, 0.232, 0.416, 0.474))
+        skin.setFill()
+        face.fill()
+
+        // 下巴阴影，避免脸和脖子糊成一块
+        skinShade.withAlphaComponent(0.45).setFill()
+        UIBezierPath(ovalIn: rect(0.345, 0.610, 0.30, 0.12)).fill()
+
+        // 头盔：顶部拱形 + 略微下压的下沿
+        let dome = UIBezierPath()
+        dome.move(to: point(0.250, 0.505))
+        dome.addCurve(to: point(0.750, 0.505),
+                      controlPoint1: point(0.250, 0.150),
+                      controlPoint2: point(0.750, 0.150))
+        dome.addLine(to: point(0.750, 0.548))
+        dome.addCurve(to: point(0.250, 0.548),
+                      controlPoint1: point(0.655, 0.610),
+                      controlPoint2: point(0.345, 0.610))
+        dome.close()
+        helmet.setFill()
+        dome.fill()
+
+        // 头盔高光
+        UIColor.white.withAlphaComponent(0.18).setFill()
+        UIBezierPath(ovalIn: rect(0.305, 0.195, 0.205, 0.098)).fill()
+
+        // 风镜
+        let visorPath = UIBezierPath(roundedRect: rect(0.298, 0.345, 0.404, 0.118),
+                                     cornerRadius: 0.058 * s)
+        visor.setFill()
+        visorPath.fill()
+        UIColor.white.withAlphaComponent(0.22).setFill()
+        UIBezierPath(roundedRect: rect(0.325, 0.362, 0.175, 0.026),
+                     cornerRadius: 0.013 * s).fill()
+
+        // 下颌带
+        let strap = UIBezierPath()
+        strap.move(to: point(0.315, 0.470))
+        strap.addCurve(to: point(0.462, 0.660),
+                       controlPoint1: point(0.345, 0.590),
+                       controlPoint2: point(0.400, 0.640))
+        strap.move(to: point(0.685, 0.470))
+        strap.addCurve(to: point(0.538, 0.660),
+                       controlPoint1: point(0.655, 0.590),
+                       controlPoint2: point(0.600, 0.640))
+        strap.lineCapStyle = .round
+        strap.lineWidth = max(1, 0.016 * s)
+        helmetShade.setStroke()
+        strap.stroke()
+
+        // 小尺寸（列表 20–28pt）只保留剪影，五官会糊成噪点。
+        if s >= 30 {
+            feature.setFill()
+            UIBezierPath(ovalIn: rect(0.432, 0.505, 0.030, 0.030)).fill()
+            UIBezierPath(ovalIn: rect(0.538, 0.505, 0.030, 0.030)).fill()
+
+            let nose = UIBezierPath()
+            nose.move(to: point(0.500, 0.532))
+            nose.addLine(to: point(0.492, 0.566))
+            nose.lineCapStyle = .round
+            nose.lineWidth = max(1, 0.012 * s)
+            skinShade.setStroke()
+            nose.stroke()
+
+            UIColor(red: 0.55, green: 0.31, blue: 0.27, alpha: 0.85).setFill()
+            UIBezierPath(roundedRect: rect(0.466, 0.596, 0.068, 0.016),
+                         cornerRadius: 0.008 * s).fill()
+        }
+
+        ctx.restoreGState()
+    }
+}
+
+struct RiderPortraitView: View {
+    let style: RiderAvatarStyle
+    var size: CGFloat = 48
+
+    var body: some View {
+        Image(uiImage: RiderPortraitRenderer.image(for: style, diameter: size))
+            .resizable()
+            .interpolation(.high)
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+    }
+}
+
 struct RiderAvatarView: View {
     let profile: RiderProfile
     var size: CGFloat = 48
 
     var body: some View {
-        ZStack {
-            Circle()
-                .fill(LinearGradient(
-                    colors: profile.avatar.gradient,
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ))
-            Image(systemName: profile.avatar.symbol)
-                .font(.system(size: size * 0.36, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.92))
-        }
-        .frame(width: size, height: size)
-        .overlay {
-            Circle().stroke(Color.white.opacity(0.18), lineWidth: 1)
-        }
-        .accessibilityLabel("\(profile.displayName) 的匿名头像")
+        RiderPortraitView(style: profile.avatar, size: size)
+            .overlay {
+                Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5)
+            }
+            .accessibilityLabel("\(profile.displayName) 的匿名头像")
+    }
+}
+
+private extension UIColor {
+    func mixed(with other: UIColor, amount: CGFloat) -> UIColor {
+        let t = min(max(amount, 0), 1)
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+        getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+        other.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        return UIColor(red: r1 + (r2 - r1) * t,
+                       green: g1 + (g2 - g1) * t,
+                       blue: b1 + (b2 - b1) * t,
+                       alpha: a1 + (a2 - a1) * t)
+    }
+
+    func darkened(_ factor: CGFloat) -> UIColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        getRed(&r, green: &g, blue: &b, alpha: &a)
+        return UIColor(red: r * factor, green: g * factor, blue: b * factor, alpha: a)
     }
 }

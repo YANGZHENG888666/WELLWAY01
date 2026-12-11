@@ -89,7 +89,7 @@ struct RecordsView: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 52)
                             .background(Color.black)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                     }
                     .buttonStyle(SolidPressStyle())
                     .padding(.horizontal, 20)
@@ -215,12 +215,12 @@ struct RecordsView: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     Text("近 30 天")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 12, weight: .regular))
                         .foregroundStyle(Theme.textSecondary)
                     Spacer()
                     HStack(spacing: 3) {
                         Text("查看统计")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 12, weight: .regular))
                             .foregroundStyle(Theme.textPrimary)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
@@ -242,7 +242,7 @@ struct RecordsView: View {
             }
             .padding(16)
             .background(Theme.lightField)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         }
         .buttonStyle(CardPressStyle(scale: 0.99))
         // 不合成一句会念成「近 30 天、仅统计已完成、5、次、—、56、秒、骑行、里程、时长」
@@ -390,10 +390,10 @@ struct RecordsView: View {
             .padding(16)
             .background(Color.white)
             .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                     .stroke(Theme.separator, lineWidth: 1)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
 
             VStack(spacing: 0) {
                 ForEach(0..<3, id: \.self) { _ in
@@ -1350,7 +1350,7 @@ struct RecordDetailView: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 52)
                             .background(Color.black)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                     }
                     .buttonStyle(SolidPressStyle())
                     .padding(.horizontal, 20)
@@ -1462,9 +1462,9 @@ struct RecordDetailView: View {
             .padding(.horizontal, 20)
             .frame(height: 52)
             .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                     .stroke(Theme.separator, lineWidth: 1)
             )
             .shadow(color: .black.opacity(0.10), radius: 18, y: 6)
@@ -1779,7 +1779,7 @@ struct RecordDetailView: View {
                 .foregroundStyle(Theme.textSecondary)
 
             if !trackLoaded {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                     .fill(Theme.lightField)
                     .frame(height: 190)
                     .overlay(ProgressView())
@@ -1787,9 +1787,9 @@ struct RecordDetailView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     RecordTrackMap(points: points)
                         .frame(height: 190)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                         .overlay {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                                 .stroke(Theme.separator, lineWidth: 1)
                         }
                         // 190pt 只能看个大概：点开全屏才能看清弯道和起终点。
@@ -1803,7 +1803,7 @@ struct RecordDetailView: View {
                                 .padding(10)
                                 .allowsHitTesting(false)
                         }
-                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                         .onTapGesture { showFullScreenTrack = true }
                         .accessibilityElement()
                         .accessibilityLabel("骑行轨迹地图")
@@ -1900,7 +1900,7 @@ struct RecordDetailView: View {
                 .padding(.horizontal, 14)
                 .frame(height: 52)
                 .background(Theme.lightField)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
             } else if routeCheckpoints.isEmpty && checkins.isEmpty {
                 Text("本次骑行未打卡")
                     .font(.system(size: 13))

@@ -157,7 +157,7 @@ private struct AuthFieldView: View {
         .frame(maxWidth: .infinity)
         .frame(height: 52)
         .background(Theme.lightField)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         // 整行 52pt 都可点：TextField 本身只有文字高度，点在上下留白会落空。
         .contentShape(Rectangle())
         .onTapGesture { focused.wrappedValue = true }
@@ -186,7 +186,7 @@ private struct BlackActionButton: View {
             .frame(height: 52)
             // 禁用态用浅灰底：全站只有这一种禁用表达，白底描边会读成"次级描边按钮"
             .background(isEnabled ? Color.black : Theme.lightField)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         }
         .buttonStyle(SolidPressStyle())
         .disabled(!isEnabled || isLoading)
@@ -213,7 +213,7 @@ private struct CodeBoxes: View {
                             .frame(width: boxWidth, height: 52)
                             .background(Color.white)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                                     .stroke(
                                         error
                                             ? Theme.danger
@@ -221,7 +221,7 @@ private struct CodeBoxes: View {
                                         lineWidth: 1
                                     )
                             )
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                     }
                 }
                 .frame(maxWidth: .infinity)

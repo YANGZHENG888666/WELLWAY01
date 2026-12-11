@@ -53,11 +53,13 @@
     #resetpw .actions { display:flex; gap:10px; justify-content:flex-end; margin-top:22px; }
 
     /* ---------- 弹窗 ---------- */
-    #modal, #pwmodal, #forgotmodal { display:none; position:fixed; inset:0; background:rgba(17,17,17,.42); z-index:30; overflow-y:auto; }
-    #modal .box, #pwmodal .box, #forgotmodal .box { max-width:620px; margin:5vh auto; padding:24px 26px; }
+    #modal, #pwmodal, #forgotmodal, #assetpick { display:none; position:fixed; inset:0; background:rgba(17,17,17,.42); z-index:30; overflow-y:auto; }
+    #assetpick { z-index:40; }
+    #modal .box, #pwmodal .box, #forgotmodal .box, #assetpick .box { max-width:620px; margin:5vh auto; padding:24px 26px; }
     #pwmodal .box, #forgotmodal .box { max-width:420px; }
-    #modal h3, #pwmodal h3, #forgotmodal h3 { font-size:17px; margin-bottom:14px; font-weight:700; }
-    #modal .actions, #pwmodal .actions, #forgotmodal .actions { display:flex; gap:10px; justify-content:flex-end; margin-top:20px; }
+    #assetpick .box { max-width:920px; }
+    #modal h3, #pwmodal h3, #forgotmodal h3, #assetpick h3 { font-size:17px; margin-bottom:14px; font-weight:700; }
+    #modal .actions, #pwmodal .actions, #forgotmodal .actions, #assetpick .actions { display:flex; gap:10px; justify-content:flex-end; margin-top:20px; }
     .fgroup { border-top:1px solid var(--line); margin-top:14px; padding-top:4px; }
     .fgroup:first-of-type { border-top:none; margin-top:0; padding-top:0; }
     .fgroup h4 { font-size:12px; color:var(--sub); font-weight:700; letter-spacing:.06em; margin:12px 0 2px; display:flex; align-items:center; gap:6px; }
@@ -67,7 +69,21 @@
     .chk { display:flex; align-items:center; gap:8px; margin-top:14px; }
     .chk input { width:auto; }
     .chk label { margin:0; font-size:13px; color:var(--text); }
-    .imgprev { width:72px; height:72px; object-fit:cover; border-radius:10px; margin-top:6px; background:#F4F4F2; border:1px solid var(--line); }
+    .imgprev { width:108px; height:96px; object-fit:contain; border-radius:10px; margin:0; border:1px solid var(--line); background-color:#fff; background-image:linear-gradient(45deg,#F0F1F3 25%,transparent 25%),linear-gradient(-45deg,#F0F1F3 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#F0F1F3 75%),linear-gradient(-45deg,transparent 75%,#F0F1F3 75%); background-size:12px 12px; background-position:0 0,0 6px,6px -6px,-6px 0; }
+    .image-field { display:flex; gap:14px; align-items:flex-start; }
+    .image-preview-wrap { width:108px; min-height:96px; flex-shrink:0; display:flex; align-items:center; justify-content:center; }
+    .image-preview-empty { width:108px; height:96px; border:1px dashed #D8DBE0; border-radius:10px; color:#B6BEC9; font-size:11px; display:flex; align-items:center; justify-content:center; background:#FAFAF9; }
+    .image-field-body { flex:1; min-width:0; }
+    .upload-drop { border:1.5px dashed #D8DBE0; border-radius:11px; padding:10px 12px; background:#FAFAF9; cursor:pointer; transition:border-color .15s, background .15s; margin-top:7px; }
+    .upload-drop:hover, .upload-drop.drag { border-color:var(--ink); background:#F3F4F5; }
+    .upload-drop .up-main { font-size:12.5px; font-weight:600; color:var(--text); }
+    .upload-drop .up-sub { font-size:11px; color:var(--sub); margin-top:3px; line-height:1.5; }
+    .upload-drop input[type=file] { display:none; }
+    .upload-tools { display:flex; gap:7px; flex-wrap:wrap; margin-top:8px; }
+    .upload-tools button { font-size:11.5px; padding:5px 9px; }
+    .upload-status { font-size:11.5px; color:var(--sub); min-height:17px; margin-top:6px; line-height:1.5; white-space:pre-wrap; }
+    .upload-status.ok { color:var(--success); }
+    .upload-status.bad { color:var(--danger); }
     .hint { font-size:11px; color:var(--sub); margin-top:4px; line-height:1.5; }
     .form-hint { background:#F5F7F9; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:12px; color:var(--sub); line-height:1.7; margin-bottom:8px; }
     .form-hint b { color:var(--warn); font-weight:700; }
@@ -114,7 +130,7 @@
     tbody tr:hover { background:#F7F7F6; }
     tbody tr:last-child td:first-child { border-bottom-left-radius:14px; }
     tbody tr:last-child td:last-child { border-bottom-right-radius:14px; }
-    td img { width:44px; height:44px; object-fit:cover; border-radius:9px; border:1px solid var(--line); }
+    td img { width:44px; height:44px; object-fit:contain; border-radius:9px; border:1px solid var(--line); background-color:#fff; background-image:linear-gradient(45deg,#F0F1F3 25%,transparent 25%),linear-gradient(-45deg,#F0F1F3 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#F0F1F3 75%),linear-gradient(-45deg,transparent 75%,#F0F1F3 75%); background-size:10px 10px; background-position:0 0,0 5px,5px -5px,-5px 0; }
     .tag { display:inline-block; padding:2px 9px; border-radius:20px; font-size:11px; font-weight:600; }
     .tag.on { background:#E7F5EE; color:var(--success); }
     .tag.off { background:#F0F1F3; color:var(--sub); }
@@ -161,6 +177,51 @@
     .admin-meta .sub { font-size:11.5px; color:var(--sub); }
     .add-admin { display:flex; gap:8px; margin-top:18px; }
     .add-admin input { flex:1; }
+
+    /* ---------- 素材库 ---------- */
+    .asset-hero { padding:16px 18px; margin-bottom:16px; display:flex; align-items:center; gap:18px; justify-content:space-between; flex-wrap:wrap; }
+    .asset-hero .title { font-size:14px; font-weight:700; }
+    .asset-hero .sub { font-size:12px; color:var(--sub); margin-top:3px; line-height:1.6; }
+    .asset-upload { flex:1; min-width:300px; border:1.5px dashed #D8DBE0; background:#FAFAF9; border-radius:12px; padding:14px 16px; cursor:pointer; transition:border-color .15s, background .15s; }
+    .asset-upload:hover, .asset-upload.drag { border-color:var(--ink); background:#F3F4F5; }
+    .asset-upload .big { font-size:13px; font-weight:700; }
+    .asset-upload .small { font-size:11.5px; color:var(--sub); margin-top:4px; line-height:1.5; }
+    .asset-upload input[type=file] { display:none; }
+    .asset-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+    .asset-bar select { width:auto; min-width:180px; }
+    .asset-bar input[type=search] { width:220px; }
+    .asset-path { flex:1; min-width:180px; font-size:12px; color:var(--sub); background:#F5F7F9; border:1px solid var(--line); border-radius:9px; padding:8px 11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .asset-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(168px,1fr)); gap:13px; }
+    .asset-card { padding:9px; min-width:0; }
+    .asset-thumb { aspect-ratio:4/3; border-radius:9px; overflow:hidden; display:flex; align-items:center; justify-content:center; background-color:#fff; background-image:linear-gradient(45deg,#F0F1F3 25%,transparent 25%),linear-gradient(-45deg,#F0F1F3 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#F0F1F3 75%),linear-gradient(-45deg,transparent 75%,#F0F1F3 75%); background-size:14px 14px; background-position:0 0,0 7px,7px -7px,-7px 0; border:1px solid var(--line); }
+    .asset-thumb img { width:100%; height:100%; object-fit:contain; }
+    .asset-card .nm { font-size:11.5px; font-weight:600; margin-top:8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .asset-card .meta { font-size:10.5px; color:var(--sub); margin-top:3px; }
+    .asset-card .row-actions { margin-top:7px; gap:4px; }
+    .asset-card .row-actions button { font-size:10.5px; padding:4px 6px; }
+    .asset-folder { display:flex; align-items:center; gap:9px; padding:10px 13px; border:1px solid var(--line); border-radius:10px; cursor:pointer; background:#fff; margin-bottom:8px; }
+    .asset-folder:hover { border-color:var(--ink); }
+    .asset-folder .ico { font-size:19px; }
+    .asset-folder .nm { flex:1; font-size:13px; font-weight:600; }
+    .asset-folder .arrow { color:var(--sub); }
+    .asset-folder-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:8px; margin-bottom:14px; }
+    .asset-folder-grid .asset-folder { margin-bottom:0; }
+    .asset-status { font-size:12px; color:var(--sub); min-height:18px; margin:-4px 0 12px; line-height:1.6; white-space:pre-wrap; }
+    .asset-status.ok { color:var(--success); }
+    .asset-status.bad { color:var(--danger); }
+    .asset-crumb { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:12px; color:var(--sub); }
+    .asset-crumb button { background:none; padding:0; font-size:12px; font-weight:600; color:var(--ink); }
+    .asset-crumb .sep { color:#C4C9D0; }
+    .asset-upload .small b { color:var(--text); font-weight:600; }
+    .asset-empty { grid-column:1 / -1; text-align:center; color:var(--sub); font-size:13px; padding:44px 0; }
+    .asset-picker-tools { display:flex; gap:8px; margin-bottom:12px; }
+    .asset-picker-tools select { width:auto; min-width:150px; }
+    .asset-picker-tools input[type=search] { flex:1; }
+    .asset-picker-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:10px; max-height:55vh; overflow-y:auto; padding:2px; }
+    .asset-pick-card { border:1px solid var(--line); border-radius:10px; padding:6px; background:#fff; cursor:pointer; text-align:left; min-width:0; }
+    .asset-pick-card:hover { border-color:var(--ink); background:#FAFAF9; }
+    .asset-pick-card .asset-thumb { aspect-ratio:4/3; }
+    .asset-pick-card .nm { font-size:10.5px; color:var(--sub); margin-top:5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
     /* ---------- toast ---------- */
     #toast { position:fixed; top:18px; left:50%; transform:translateX(-50%) translateY(-80px); z-index:99; background:#1C1D1F; color:#fff; font-size:13.5px; padding:10px 20px; border-radius:12px; box-shadow:0 8px 24px rgba(0,0,0,.18); transition:transform .3s ease; max-width:82vw; }
@@ -328,6 +389,22 @@
   <!-- 编辑弹窗 -->
   <div id="modal"><div class="card box" id="modalBox"></div></div>
 
+  <!-- 从素材库选择图片 -->
+  <div id="assetpick"><div class="card box">
+    <h3 id="assetpickTitle">从素材库选择</h3>
+    <div class="asset-picker-tools">
+      <select id="assetpickBucket" onchange="assetPickerBucketChanged(this.value)"></select>
+      <select id="assetpickDir" onchange="assetPickerDirChanged(this.value)"></select>
+      <input type="search" id="assetpickSearch" placeholder="搜索文件名…" oninput="assetPickerSearch(this.value)">
+      <button class="btn-ghost btn-sm" onclick="assetPickerRefresh()">刷新</button>
+    </div>
+    <div class="asset-path" id="assetpickPath" style="margin-bottom:10px"></div>
+    <div class="asset-folder-grid" id="assetpickFolders" style="display:none"></div>
+    <div class="asset-picker-grid" id="assetpickGrid"></div>
+    <div class="pager" id="assetpickPager"></div>
+    <div class="actions"><button class="btn-ghost" onclick="closeAssetPicker()">取消</button></div>
+  </div></div>
+
   <!-- 修改密码弹窗 -->
   <div id="pwmodal"><div class="card box">
     <h3>修改密码</h3>
@@ -361,7 +438,7 @@
       brands: { label: '品牌', icon: '🏷️', order: 'sort', cols: [
         { k: 'name', l: '名称', req: true, g: 'base' },
         { k: 'name_en', l: '英文名', g: 'base' },
-        { k: 'logo_url', l: 'Logo 图片', type: 'image', bucket: 'catalog-images', g: 'media' },
+        { k: 'logo_url', l: 'Logo 图片', type: 'image', bucket: 'catalog-images', dir: 'brands', transparent: true, g: 'media' },
         { k: 'sort', l: '排序', type: 'number', hint: '数字越小越靠前', g: 'display' },
         { k: 'is_hot', l: '热门品牌', type: 'bool', g: 'display' },
         { k: 'is_active', l: '启用', type: 'bool', g: 'display' },
@@ -371,7 +448,7 @@
         { k: 'name', l: '名称', req: true, g: 'base' },
         { k: 'series', l: '系列', g: 'base' },
         { k: 'model_type', l: '类型', type: 'select', options: ['跑车','街车','踏板','巡航','复古','ADV','越野','旅行','MINI'], req: true, g: 'base' },
-        { k: 'image_url', l: '图片', type: 'image', bucket: 'catalog-images', g: 'media' },
+        { k: 'image_url', l: '图片', type: 'image', bucket: 'catalog-images', dir: 'models', transparent: true, g: 'media', hint: '车型图建议使用透明底 PNG；拖拽或选择文件后会自动优化尺寸' },
         { k: 'displacement_cc', l: '排量(cc)', type: 'number', g: 'detail' },
         { k: 'price_min', l: '价格下限 ¥', type: 'number', g: 'detail' },
         { k: 'price_max', l: '价格上限 ¥', type: 'number', g: 'detail' },
@@ -384,8 +461,8 @@
         { k: 'name', l: '名称', req: true, g: 'base' },
         { k: 'province', l: '省份', g: 'base', hint: '如「北京」「云南」,用于列表卡片副标题与地区筛选' },
         { k: 'city', l: '城市', g: 'base', hint: '如「北京」「大理」' },
-        { k: 'cover_image_url', l: '封面缩略图', type: 'image', bucket: 'route-images', g: 'media', hint: '列表卡片 16:9 封面,建议 ≥1600×900;留空时自动用下方路线图兜底' },
-        { k: 'map_url', l: '路线图', type: 'image', bucket: 'route-images', g: 'media', hint: 'SVG 或 ≥2048px 高清图;支持透明背景;SVG 自动转 4096px 高清 PNG,放大更清晰' },
+        { k: 'cover_image_url', l: '封面缩略图', type: 'image', bucket: 'route-images', dir: 'routes/covers', g: 'media', hint: '列表卡片 16:9 封面，建议 ≥1600×900；留空时自动用下方路线图兜底' },
+        { k: 'map_url', l: '路线图', type: 'image', bucket: 'route-images', dir: 'routes/maps', g: 'media', hint: 'SVG 或 ≥2048px 高清图；支持透明背景；SVG 自动转 4096px 高清 PNG，放大更清晰' },
         { k: 'start_name', l: '起点', g: 'base' },
         { k: 'end_name', l: '终点', g: 'base' },
         { k: 'distance_m', l: '里程(米)', type: 'number', g: 'detail' },
@@ -405,7 +482,7 @@
       badges: { label: '徽章', icon: '🎖️', order: 'seq', cols: [
         { k: 'name', l: '名称', req: true, g: 'base' },
         { k: 'route_id', l: '关联路线', type: 'select', ref: 'routes', refLabel: 'name', optional: true, g: 'base' },
-        { k: 'image_url', l: '图片', type: 'image', bucket: 'catalog-images', g: 'media' },
+        { k: 'image_url', l: '图片', type: 'image', bucket: 'catalog-images', dir: 'badges', transparent: true, g: 'media' },
         { k: 'condition_desc', l: '获得条件', g: 'detail' },
         { k: 'seq', l: '排序', type: 'number', g: 'display' },
       ]},
@@ -416,6 +493,7 @@
       { key: 'logs', label: '操作日志', icon: '🧾', group: '概览' },
       { key: 'feedback', label: '用户反馈', icon: '💬', group: '概览' },
       { key: 'incidents', label: '事故记录', icon: '🛡️', group: '概览' },
+      { key: 'assets', label: '素材库', icon: '🖼️', group: '内容' },
       { key: 'admins', label: '管理员', icon: '👥', group: '系统' },
     ];
 
@@ -522,10 +600,11 @@
     function renderNav() {
       const overview = MODULES.filter(m => m.group === '概览').map(m => navItem(m.key, m.icon, m.label)).join('');
       const system = MODULES.filter(m => m.group === '系统').map(m => navItem(m.key, m.icon, m.label)).join('');
+      const contentModules = MODULES.filter(m => m.group === '内容').map(m => navItem(m.key, m.icon, m.label)).join('');
       const content = Object.entries(TABLES).map(([k, t]) => navItem(k, t.icon, t.label)).join('');
       const html = `
         <div class="nav-group">概览</div>${overview}
-        <div class="nav-group">内容管理</div>${content}
+        <div class="nav-group">内容管理</div>${contentModules}${content}
         <div class="nav-group">系统</div>${system}`;
       document.getElementById('nav').innerHTML = html;
       document.querySelectorAll('.nav-item').forEach(el => {
@@ -542,11 +621,13 @@
       const t = TABLES[key];
       document.getElementById('tabTitle').textContent = t ? `${t.icon} ${t.label}`
         : key === 'dashboard' ? '📊 数据监测'
+        : key === 'assets' ? '🖼️ 素材库'
         : key === 'logs' ? '🧾 操作日志'
         : key === 'feedback' ? '💬 用户反馈'
         : key === 'incidents' ? '🛡️ 事故记录'
         : key === 'admins' ? '👥 管理员' : '';
       if (key === 'dashboard') { await loadDashboard(); return; }
+      if (key === 'assets') { await loadAssets(); return; }
       if (key === 'logs') { await loadLogs(); return; }
       if (key === 'feedback') { await loadFeedback(); return; }
       if (key === 'incidents') { await loadIncidents(); return; }
@@ -745,14 +826,12 @@
                 `<option value="${o}" ${String(val) === String(o) ? 'selected' : ''}>${o}</option>`).join('');
             }
             field = `<select id="f_${c.k}">${optHtml}</select>`;
+          } else if (c.type === 'image') {
+            field = imageFieldHtml(c, val);
           } else {
             const input = c.type === 'number' ? `type="number" step="${c.step || 1}"` :
               (c.type === 'datetime' ? 'type="datetime-local"' : 'type="text"');
             field = `<input ${input} id="f_${c.k}" value="${String(val ?? '').replace(/"/g, '&quot;')}">`;
-            if (c.type === 'image') {
-              field += val ? `<img class="imgprev" src="${val}" onerror="this.style.display='none'">` : '';
-              field += `<input type="file" id="up_${c.k}" accept="image/*" style="margin-top:6px" onchange="uploadImage('${c.k}')">`;
-            }
             if (c.hint) field += `<div class="hint">${c.hint}</div>`;
           }
           return `<div class="${c.type === 'image' ? 'full' : ''}"><label>${c.l}${reqMark}</label>${field}</div>`;
@@ -772,6 +851,55 @@
       document.getElementById('modal').style.display = 'block';
     };
     window.closeModal = () => { document.getElementById('modal').style.display = 'none'; };
+
+    function imageFieldHtml(c, val) {
+      const has = !!val;
+      return `<div class="image-field">
+        <div class="image-preview-wrap">
+          <img class="imgprev" id="prev_${c.k}" src="${has ? esc(val) : ''}" style="${has ? '' : 'display:none'}" onerror="this.style.display='none'">
+          <div class="image-preview-empty" id="prevempty_${c.k}" style="${has ? 'display:none' : ''}">暂无图片</div>
+        </div>
+        <div class="image-field-body">
+          <input type="text" id="f_${c.k}" value="${String(val ?? '').replace(/"/g, '&quot;')}" placeholder="图片 URL（上传后自动填入，也可直接粘贴）" oninput="onImageUrlInput('${c.k}')">
+          <div class="upload-drop" id="drop_${c.k}"
+            ondragover="event.preventDefault();this.classList.add('drag')"
+            ondragleave="this.classList.remove('drag')"
+            ondrop="dropImage(event,'${c.k}')"
+            onclick="document.getElementById('up_${c.k}').click()">
+            <div class="up-main">拖拽图片到这里，或点击选择</div>
+            <div class="up-sub">PNG / JPG / SVG · 自动压缩 · ${c.transparent ? '透明底建议 PNG' : '建议 ≥1600px'}</div>
+            <input type="file" id="up_${c.k}" accept="image/*,image/svg+xml" multiple onchange="uploadImage('${c.k}')" onclick="event.stopPropagation()">
+          </div>
+          <div class="upload-tools">
+            <button type="button" class="btn-ghost btn-sm" onclick="pickAsset('${c.k}')">从素材库选择</button>
+            <button type="button" class="btn-ghost btn-sm" onclick="clearImage('${c.k}')">移除</button>
+          </div>
+          <div class="upload-status" id="upst_${c.k}"></div>
+          ${c.hint ? `<div class="hint">${c.hint}</div>` : ''}
+        </div>
+      </div>`;
+    }
+
+    function setImagePreview(k, url) {
+      const img = document.getElementById(`prev_${k}`);
+      const empty = document.getElementById(`prevempty_${k}`);
+      if (img) {
+        if (url) { img.src = url; img.style.display = ''; }
+        else { img.removeAttribute('src'); img.style.display = 'none'; }
+      }
+      if (empty) empty.style.display = url ? 'none' : '';
+    }
+    window.onImageUrlInput = (k) => {
+      const v = (document.getElementById(`f_${k}`)?.value || '').trim();
+      setImagePreview(k, v);
+    };
+    window.clearImage = (k) => {
+      const input = document.getElementById(`f_${k}`);
+      if (input) input.value = '';
+      setImagePreview(k, '');
+      const st = document.getElementById(`upst_${k}`);
+      if (st) { st.className = 'upload-status'; st.textContent = '已移除，保存后生效'; }
+    };
 
     function routeCpHint(id) {
       const s = id ? cpSummary[id] : null;
@@ -826,38 +954,165 @@
     };
 
     window.uploadImage = async (k) => {
-      const t = TABLES[current];
-      const col = t.cols.find(c => c.k === k);
       const input = document.getElementById(`up_${k}`);
-      const file = input.files[0];
-      if (!file) return;
-      let uploadFile = file;
-      let uploadName = file.name;
-      if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
-        try {
-          uploadFile = await svgToHighResPng(file);
-          uploadName = file.name.replace(/\.svg$/i, '.png');
-        } catch (e) {
-          alert('SVG 转换失败: ' + e.message + '\n也可直接上传高分辨率 PNG/JPG');
-          input.value = '';
-          return;
-        }
-      }
-      const safeBase = uploadName
-        .replace(/\.[^.]+$/, '')
-        .replace(/[^a-zA-Z0-9_-]+/g, '-')
-        .replace(/-+/g, '-')
-        .replace(/^-|-$/g, '') || 'route';
-      const ext = (uploadName.match(/\.[^.]+$/) || ['.png'])[0].toLowerCase();
-      const path = `${Date.now()}-${safeBase}${ext}`;
-      const { error } = await supabase.storage.from(col.bucket).upload(path, uploadFile, { upsert: true });
-      if (error) { toast('上传失败: ' + error.message, 'bad'); return; }
-      const { data } = supabase.storage.from(col.bucket).getPublicUrl(path);
-      document.getElementById(`f_${k}`).value = data.publicUrl;
-      const prev = document.querySelector(`#f_${k}`).closest('.full')?.querySelector('.imgprev');
-      if (prev) { prev.src = data.publicUrl; prev.style.display = ''; }
-      toast('图片上传成功', 'ok');
+      const files = [...(input?.files || [])];
+      if (!files.length) return;
+      await handleImageFiles(k, files);
+      input.value = '';
     };
+
+    window.dropImage = async (e, k) => {
+      e.preventDefault();
+      e.stopPropagation();
+      document.getElementById(`drop_${k}`)?.classList.remove('drag');
+      const files = [...(e.dataTransfer?.files || [])];
+      if (files.length) await handleImageFiles(k, files);
+    };
+
+    async function handleImageFiles(k, files) {
+      const col = TABLES[current]?.cols.find(c => c.k === k);
+      if (!col) return;
+      const st = document.getElementById(`upst_${k}`);
+      const file = files[0];
+      const setStatus = (cls, msg) => {
+        if (!st) return;
+        st.className = 'upload-status' + (cls ? ' ' + cls : '');
+        st.textContent = msg;
+      };
+      if (files.length > 1) setStatus('', '表单只能保存 1 张，将使用第 1 个文件…');
+      else setStatus('', '处理中…');
+      try {
+        const prepared = await prepareImageFile(file);
+        if (col.transparent && !prepared.hasAlpha) {
+          const go = confirm('这张图片看起来不是透明底（四个角有背景色）。\n车型 / 品牌 / 徽章建议使用透明底 PNG，仍要上传吗？');
+          if (!go) { setStatus('', '已取消上传'); return; }
+        }
+        setStatus('', '正在上传…');
+        const res = await uploadPreparedImage(prepared, col.bucket, col.dir || '');
+        document.getElementById(`f_${k}`).value = res.url;
+        setImagePreview(k, res.url);
+        const dim = prepared.width && prepared.height ? ` · ${prepared.width}×${prepared.height}` : '';
+        setStatus('ok', `已上传 · ${formatBytes(prepared.blob.size)}${dim}${prepared.compressed ? ' · 已自动压缩' : ''}`);
+        toast('图片上传成功', 'ok');
+      } catch (e) {
+        setStatus('bad', '上传失败：' + e.message);
+        toast('上传失败: ' + e.message, 'bad');
+      }
+    }
+
+    async function prepareImageFile(file) {
+      if (!file) throw new Error('没有选择文件');
+      if (!file.type.startsWith('image/') && !/\.svg$/i.test(file.name)) {
+        throw new Error('不是图片文件');
+      }
+      if (file.size > 25 * 1024 * 1024) throw new Error('文件超过 25MB');
+
+      if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
+        const blob = await svgToHighResPng(file);
+        return {
+          blob, name: file.name.replace(/\.svg$/i, '.png'), ext: '.png',
+          hasAlpha: true, width: null, height: null, compressed: true
+        };
+      }
+
+      const img = await loadImageFromFile(file);
+      const width = img.naturalWidth || img.width;
+      const height = img.naturalHeight || img.height;
+      const hasAlpha = detectAlpha(img);
+      const maxDim = Math.max(width, height);
+      const needCompress = maxDim > 3000 || file.size > 2.5 * 1024 * 1024;
+
+      if (!needCompress) {
+        return {
+          blob: file, name: file.name, ext: extFromName(file.name),
+          hasAlpha, width, height, compressed: false
+        };
+      }
+
+      const scale = Math.min(1, 2600 / maxDim);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const keepPng = hasAlpha || /\.png$/i.test(file.name) || file.type === 'image/png';
+      const mime = keepPng ? 'image/png' : 'image/jpeg';
+      const blob = await canvasToBlob(canvas, mime, 0.92);
+      return {
+        blob,
+        name: file.name.replace(/\.[^.]+$/, '') + (keepPng ? '.png' : '.jpg'),
+        ext: keepPng ? '.png' : '.jpg',
+        hasAlpha, width: canvas.width, height: canvas.height, compressed: true
+      };
+    }
+
+    function loadImageFromFile(file) {
+      return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('无法读取图片')); };
+        img.src = url;
+      });
+    }
+
+    function detectAlpha(img) {
+      const w = Math.max(1, Math.min(160, img.naturalWidth || img.width));
+      const h = Math.max(1, Math.min(160, img.naturalHeight || img.height));
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0, w, h);
+      const d = ctx.getImageData(0, 0, w, h).data;
+      for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return true;
+      return false;
+    }
+
+    function canvasToBlob(canvas, mime, quality) {
+      return new Promise((resolve, reject) => {
+        canvas.toBlob(b => b ? resolve(b) : reject(new Error('图片编码失败')), mime, quality);
+      });
+    }
+
+    async function uploadPreparedImage(prepared, bucket, dir) {
+      const stamp = Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+      const base = sanitizeBase(prepared.name);
+      const path = joinPath(dir, `${stamp}-${base}${prepared.ext}`);
+      const { error } = await supabase.storage.from(bucket).upload(path, prepared.blob, {
+        upsert: false,
+        contentType: prepared.blob.type || undefined,
+        cacheControl: '31536000'
+      });
+      if (error) throw new Error(error.message);
+      return { path, url: publicUrl(bucket, path), name: prepared.name };
+    }
+
+    function sanitizeBase(name) {
+      const base = String(name || 'image')
+        .replace(/\.[^.]+$/, '')
+        .replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]+/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, '');
+      return base || 'image';
+    }
+    function extFromName(name) {
+      const m = String(name || '').match(/\.[a-zA-Z0-9]+$/);
+      return m ? m[0].toLowerCase() : '.png';
+    }
+    function formatBytes(n) {
+      if (!n && n !== 0) return '—';
+      if (n < 1024) return n + ' B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+      return (n / 1024 / 1024).toFixed(2) + ' MB';
+    }
+    function joinPath(dir, name) {
+      const d = String(dir || '').replace(/^\/+|\/+$/g, '');
+      return d ? `${d}/${name}` : name;
+    }
+    function publicUrl(bucket, path) {
+      return supabase.storage.from(bucket).getPublicUrl(path).data.publicUrl;
+    }
 
     async function svgToHighResPng(file) {
       const text = await file.text();
@@ -932,7 +1187,7 @@
         if (c.type === 'select') {
           if (v === '') {
             if (c.req) { toast('请选择「' + c.l + '」', 'bad'); return; }
-            delete payload[c.k];
+            payload[c.k] = null;
             continue;
           }
           payload[c.k] = v;
@@ -941,7 +1196,7 @@
         if (c.type === 'number') {
           if (v === '') {
             if (c.req) { toast('请填写「' + c.l + '」', 'bad'); return; }
-            delete payload[c.k];
+            payload[c.k] = null;
             continue;
           }
           v = Number(v);
@@ -949,10 +1204,19 @@
         if (c.type === 'datetime') {
           if (v === '') {
             if (c.req) { toast('请填写「' + c.l + '」', 'bad'); return; }
-            delete payload[c.k];
+            payload[c.k] = null;
             continue;
           }
           v = new Date(v).toISOString();
+        }
+        if (c.type === 'image') {
+          if (v === '') {
+            if (c.req) { toast('请上传「' + c.l + '」', 'bad'); return; }
+            payload[c.k] = null;
+            continue;
+          }
+          payload[c.k] = v;
+          continue;
         }
         if (c.req && (v === '' || v === null || v === undefined)) { toast('请填写「' + c.l + '」', 'bad'); return; }
         payload[c.k] = v;
@@ -975,7 +1239,11 @@
     };
 
     // ============ 操作日志(只读, 防篡改) ============
-    const LOG_TABLE_LABELS = { brands: '品牌', models: '车型', routes: '路线', checkpoints: '打卡点', badges: '徽章' };
+    const LOG_TABLE_LABELS = {
+      brands: '品牌', models: '车型', routes: '路线', checkpoints: '打卡点', badges: '徽章',
+      trip_plans: '行程计划', ride_presence: '骑行动态', ride_records: '骑行记录',
+      profiles: '用户资料', favorites: '路线收藏', feedback: '用户反馈', incident_reports: '事故记录'
+    };
     let logState = { table: '', action: '', page: 1 };
 
     async function loadLogs() {

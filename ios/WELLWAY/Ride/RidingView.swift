@@ -633,7 +633,7 @@ struct NavChoiceSheet: View {
         .frame(maxWidth: .infinity)
         .frame(height: 58)
         .background(isPrimary ? Color.black : Theme.lightField)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
     }
 
     // MARK: - 定位失败
@@ -662,7 +662,7 @@ struct NavChoiceSheet: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
                     .background(Color.black)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
             }
             .buttonStyle(SolidPressStyle())
             .padding(.top, 22)
@@ -1392,9 +1392,9 @@ struct RidingView: View {
             .padding(.horizontal, 32)
             .padding(.vertical, 26)
             .background(Theme.darkCard)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                     .stroke(.white.opacity(0.10), lineWidth: 1)
             }
             // 保存期间整块遮罩只作为一个元素，读屏一句话说清状态
@@ -1531,21 +1531,11 @@ struct RidingView: View {
 
             if let here = liveCoordinate {
                 Annotation("", coordinate: here) {
-                    ZStack {
-                        Circle()
-                            .fill(Color(red: 0, green: 0.82, blue: 0.75).opacity(0.18))
-                            .frame(width: 50, height: 50)
-                        Circle()
-                            .fill(.white)
-                            .frame(width: 30, height: 30)
-                            .shadow(color: .black.opacity(0.34), radius: 6, y: 3)
-                        Circle()
-                            .fill(Color(red: 0, green: 0.73, blue: 0.66))
-                            .frame(width: 22, height: 22)
-                        Image(systemName: "location.north.fill")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
+                    WellwayLocationPuck(
+                        mode: .navigation,
+                        heading: ride?.currentBearing ?? 0,
+                        size: .medium
+                    )
                     .accessibilityLabel("当前位置")
                 }
             }
@@ -1870,7 +1860,7 @@ struct RidingView: View {
                     .foregroundStyle(Theme.textPrimary)
                     .frame(width: max(0, (proxy.size.width - 10) * 0.37), height: compact ? 48 : 52)
                     .background(Color(red: 0.95, green: 0.96, blue: 0.97))
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                 }
                 .buttonStyle(SolidPressStyle())
                 .accessibilityLabel(ride?.phase == .paused ? "继续骑行" : "暂停骑行")
@@ -1889,7 +1879,7 @@ struct RidingView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: compact ? 48 : 52)
                     .background(Color(red: 0.063, green: 0.071, blue: 0.09))
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                 }
                 .buttonStyle(SolidPressStyle())
             }
@@ -2040,12 +2030,12 @@ struct RidingView: View {
         Map(position: $camera) {
             if let ride, let lat = ride.lastLat, let lng = ride.lastLng {
                 Annotation("", coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng)) {
-                    // 底图固定深色：黑点/黑线落在近黑图上等于没有。当前位置沿用品牌绿，
-                    // 与对向页「你的位置」一致。
-                    Circle()
-                        .fill(Theme.success)
-                        .frame(width: 14, height: 14)
-                        .overlay(Circle().stroke(.white, lineWidth: 2))
+                    // 深色底图上用导航态定位点，白盘保证可读性。
+                    WellwayLocationPuck(
+                        mode: .navigation,
+                        heading: ride.currentBearing ?? 0,
+                        size: .small
+                    )
                 }
             }
             if let ride, ride.track.count >= 2 {
@@ -2107,9 +2097,9 @@ struct RidingView: View {
         // 留 6pt 安全区后标注完整可见，深色底和地图边缘几乎无缝。
         .padding(.bottom, 6)
         .background(Theme.darkBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                 .stroke(.white.opacity(0.08), lineWidth: 1)
         }
         .padding(.horizontal, 16)
@@ -2195,9 +2185,9 @@ struct RidingView: View {
         .padding(.trailing, 8)
         .padding(.vertical, 10)
         .background(Theme.darkCard)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                 .stroke(.white.opacity(0.08), lineWidth: 1)
         }
         .padding(.horizontal, 16)
@@ -2346,9 +2336,9 @@ struct RidingView: View {
         .padding(.vertical, compact && hasArrived ? 14 : 18)
         .frame(maxWidth: .infinity)
         .background(Color.white.opacity(0.07))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                 .stroke(.white.opacity(0.08), lineWidth: 1)
         }
         .padding(.horizontal, 16)
@@ -2377,7 +2367,7 @@ struct RidingView: View {
                         .foregroundColor(Theme.darkBackground)
                         .frame(width: 52, height: 52)
                         .background(Color.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 }
                 .buttonStyle(SolidPressStyle())
                 .accessibilityLabel(ride?.phase == .paused ? "继续骑行" : "暂停骑行")
@@ -2394,10 +2384,10 @@ struct RidingView: View {
                     .frame(height: 52)
                     .foregroundColor(hasArrived ? Theme.darkBackground : .white)
                     .background(hasArrived ? Color.white : Color.white.opacity(0.06))
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                     .overlay {
                         if !hasArrived {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                                 .stroke(.white.opacity(0.12), lineWidth: 1)
                         }
                     }
@@ -2639,9 +2629,9 @@ struct RidingView: View {
         }
         .padding(.horizontal, 14)
         .background(Color.white.opacity(0.07))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                 .stroke(.white.opacity(0.08), lineWidth: 1)
         }
         .padding(.horizontal, 16)
@@ -3137,7 +3127,7 @@ struct MapSwitchView: View {
                         }
                         .padding(4)
                         .background(.white.opacity(0.08))
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
 
                         HStack(spacing: 7) {
                             Circle()
@@ -3152,9 +3142,9 @@ struct MapSwitchView: View {
                 .padding(16)
                 // 0.88 时路网线条仍会隐约透到标题区，压到 0.92 让文字区彻底干净
                 .background(Color.black.opacity(0.92))
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                         .stroke(.white.opacity(0.10), lineWidth: 1)
                 }
                 .padding(.horizontal, 12)
@@ -3211,7 +3201,7 @@ struct MapSwitchView: View {
                 // 抬到 44pt 才能同时满足触控尺寸和选中态色块的高度。
                 .frame(height: 44)
                 .background(active ? Color.white : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                 // 未选中时背景是透明的，不补 contentShape 的话命中区会缩回文字本身。
                 .contentShape(Rectangle())
         }

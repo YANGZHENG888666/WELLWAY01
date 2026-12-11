@@ -32,6 +32,9 @@ struct DepartView: View {
     /// 当前位置到路线终点的实时道路距离。按约 100m 的定位精度触发刷新，
     /// 避免每秒定位都重新请求算路。
     @State private var currentToDestinationM: Double?
+    /// 出发页滚动内容的实测高度与可视高度：用来决定底部按钮是跟随内容还是固定在底部。
+    @State private var scrollContentHeight: CGFloat = 0
+    @State private var scrollViewportHeight: CGFloat = 0
     @State private var currentToDestinationKey: String?
     /// 选择「先导航到起点」后，只要路过起点一次，就不再重复把返程距离算进全程。
     @State private var connectorStartReachedRouteId: Int?
@@ -178,9 +181,11 @@ struct DepartView: View {
         VStack(spacing: 0) {
             header
             ScrollViewReader { proxy in
+                GeometryReader { viewport in
                 ScrollView(showsIndicators: false) {
                     // 保持出发页原有结构：车辆 → 路线 → 天气/适宜度/路况。
                     // 骑行卡只插在天气卡下方，不再整页替换出发前内容。
+                    VStack(spacing: 0) {
                     vehicleCard
                     routeSection
                     if let item = selectedItem {
@@ -211,11 +216,25 @@ struct DepartView: View {
                                 await refreshCurrentToDestination(request: request, ride: ride)
                             }
                     }
-                    // 主按钮用 safeAreaInset 独占底部，Tab 栏不会再压住滚动内容；
-                    // 这里只留 24pt 收尾呼吸，避免滚到底出现一大块空白。
-                    Color.clear.frame(height: 24)
+                    // 收尾呼吸：内嵌按钮时只留 8pt 紧接按钮，固定按钮时才需要 24pt
+                    Color.clear.frame(height: showsInlineStartBar ? 8 : 24)
                         .id("pageBottom")
+                    }
+                    .background(
+                        GeometryReader { content in
+                            Color.clear.preference(
+                                key: DepartScrollContentHeightKey.self,
+                                value: content.size.height
+                            )
+                        }
+                    )
+                    // 内容不满一屏时按钮跟在卡片后面，避免中间出现一大块空白；
+                    // 内容超过一屏时才固定到底部，保证滚动时按钮始终可点。
+                    if showsInlineStartBar { startBar }
                 }
+                .onPreferenceChange(DepartScrollContentHeightKey.self) { scrollContentHeight = $0 }
+                .onChange(of: viewport.size.height) { _, height in scrollViewportHeight = height }
+                .onAppear { scrollViewportHeight = viewport.size.height }
                 .onAppear {
                     let args = LaunchArguments.all
                     // 调试：-departexpanded 复检展开后滚到面板顶部的版式
@@ -239,9 +258,8 @@ struct DepartView: View {
                 // 主行动必须直接挂在 ScrollView 上：挂在 ScrollViewReader 外层时
                 // 滚动区不会扣掉按钮栏高度，滚到底的免责说明会被整条按钮栏压住。
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if !showsInPageRide, !draft.items.isEmpty {
-                        startButton
-                    }
+                    if showsPinnedStartBar { startBar }
+                }
                 }
             }
         }
@@ -265,7 +283,7 @@ struct DepartView: View {
                 RoutesView(onClose: { showRoutePicker = false }, picksDestination: true, inSheet: true)
             }
             .presentationDragIndicator(.visible)
-            .presentationCornerRadius(28)
+            .presentationCornerRadius(Radius.sheet)
         }
         .fullScreenCover(isPresented: $showRiding) {
             if let route = selectedRoute {
@@ -408,7 +426,7 @@ struct DepartView: View {
                                 .padding(.horizontal, 5)
                                 .frame(height: 16)
                                 .background(Theme.lightField)
-                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
                                 .layoutPriority(1)
                         }
                     }
@@ -482,13 +500,13 @@ struct DepartView: View {
                                 Image(systemName: "trash")
                                     .font(.system(size: 11, weight: .semibold))
                                 Text(selectedRouteIds.isEmpty ? "删除" : "删除 \(selectedRouteIds.count)")
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.system(size: 13, weight: .semibold))
                             }
                             .foregroundStyle(selectedRouteIds.isEmpty ? Theme.textTertiary : Color.red)
                             .padding(.horizontal, 12)
-                            .frame(height: 32)
+                            .frame(height: 36)
                             .background(selectedRouteIds.isEmpty ? Theme.lightField : Color.red.opacity(0.1))
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                         }
                         .buttonStyle(IconPressStyle(pressedOpacity: 0.65))
                         .disabled(selectedRouteIds.isEmpty)
@@ -502,12 +520,12 @@ struct DepartView: View {
                             }
                         } label: {
                             Text("完成")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(Color.white)
                                 .padding(.horizontal, 12)
-                                .frame(height: 32)
+                                .frame(height: 36)
                                 .background(Color.black)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                         }
                         .buttonStyle(IconPressStyle(pressedOpacity: 0.65))
                     } else {
@@ -515,12 +533,12 @@ struct DepartView: View {
                             showRoutePicker = true
                         } label: {
                             Text("添加")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(Theme.textPrimary)
                                 .padding(.horizontal, 14)
-                                .frame(height: 32)
+                                .frame(height: 36)
                                 .background(Theme.lightField)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                         }
                         .buttonStyle(IconPressStyle(pressedOpacity: 0.65))
                         .accessibilityLabel("添加路线到出发页")
@@ -533,12 +551,12 @@ struct DepartView: View {
                             }
                         } label: {
                             Text("选择")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(Theme.textPrimary)
                                 .padding(.horizontal, 14)
-                                .frame(height: 32)
+                                .frame(height: 36)
                                 .background(Theme.lightField)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                         }
                         .buttonStyle(IconPressStyle(pressedOpacity: 0.65))
                         .accessibilityHint("进入多选模式，可批量删除出发页路线")
@@ -570,7 +588,7 @@ struct DepartView: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 52)
                             .background(Color.black)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                     }
                     .buttonStyle(SolidPressStyle())
                     .padding(.horizontal, 20)
@@ -608,11 +626,11 @@ struct DepartView: View {
                             }
                         }
                         .scrollTargetLayout()
-                        .background(PagingOffsetReader(tracker: routePagerTracker))
                     }
                     .scrollTargetBehavior(FlickPagingBehavior(tracker: routePagerTracker))
                     .pagingCoordinateSpace()
                     .scrollPosition(id: routePagerSelection)
+                    .pagingOffsetTracking(routePagerTracker)
                     .scrollIndicators(.hidden)
                     .frame(height: routeCardHeight)
 
@@ -651,17 +669,17 @@ struct DepartView: View {
 
     /// 路线卡首次加载骨架：与横向分页卡同尺寸，避免冷启动时页面突然塌成转圈
     private var routeCardSkeleton: some View {
-        let line = Color.white.opacity(0.16)
+        let line = Color.black.opacity(0.08)
         return ZStack(alignment: .bottom) {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Theme.darkBackground)
+            RoundedRectangle(cornerRadius: Radius.media, style: .continuous)
+                .fill(Theme.bandBackground)
             VStack(alignment: .leading, spacing: 8) {
                 line
                     .frame(width: 112, height: 15)
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
                 line
                     .frame(width: 180, height: 11)
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)
@@ -695,13 +713,13 @@ struct DepartView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: routePreviewHeight)
 
-                // 深色轨迹图本身对比度足够，渐变只负责压住底部一小段，
-                // 让白字压过轨迹线时仍然清晰，也不会在卡片上留下矩形边。
+                // 浅色地图/封面往底部渐隐到白色，让深色文字压过轨迹线时仍然清晰。
                 LinearGradient(
                     stops: [
-                        .init(color: .clear, location: 0.34),
-                        .init(color: .black.opacity(0.28), location: 0.58),
-                        .init(color: .black.opacity(0.74), location: 1)
+                        .init(color: .white.opacity(0), location: 0.30),
+                        .init(color: .white.opacity(0.86), location: 0.56),
+                        .init(color: .white.opacity(0.98), location: 0.76),
+                        .init(color: .white, location: 1)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -711,15 +729,15 @@ struct DepartView: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: routePreviewHeight)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.media, style: .continuous))
             // 选择圆圈必须叠在裁切之后，否则贴边部分会被卡片圆角切掉。
             .overlay(alignment: .topTrailing) {
                 if isSelectingRoutes {
                     ZStack {
                         Circle()
-                            .fill(isSelected ? Color.black : Color.black.opacity(0.42))
+                            .fill(isSelected ? Color.black : Color.white.opacity(0.94))
                         Circle()
-                            .stroke(Color.white.opacity(isSelected ? 0.96 : 0.82), lineWidth: 1.5)
+                            .stroke(isSelected ? Color.white.opacity(0.96) : Color.black.opacity(0.34), lineWidth: 1.5)
                         if isSelected {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 12, weight: .bold))
@@ -727,7 +745,7 @@ struct DepartView: View {
                         }
                     }
                     .frame(width: 26, height: 26)
-                    .shadow(color: .black.opacity(0.22), radius: 5, y: 2)
+                    .shadow(color: .black.opacity(0.16), radius: 5, y: 2)
                     .padding(10)
                     .transition(.scale(scale: 0.7).combined(with: .opacity))
                 }
@@ -794,24 +812,24 @@ struct DepartView: View {
         VStack(alignment: .leading, spacing: isShortScreen ? 4 : 5) {
             Text(route.name)
                 .font(.system(size: isShortScreen ? 16 : 17, weight: .bold))
-                .foregroundStyle(Color.white)
+                .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1)
 
             HStack(spacing: 5) {
                 Text(route.startName ?? "起点")
-                    .foregroundStyle(Color.white.opacity(0.82))
+                    .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
                     .layoutPriority(1)
                 Image(systemName: "arrow.right")
                     .font(.system(size: 8, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.46))
+                    .foregroundStyle(Theme.textTertiary)
                     .padding(.horizontal, 1)
                 Text(route.endName ?? "终点")
-                    .foregroundStyle(Color.white.opacity(0.82))
+                    .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
                     .layoutPriority(1)
                 Text(routeMeta(route))
-                    .foregroundStyle(Color.white.opacity(0.62))
+                    .foregroundStyle(Theme.textTertiary)
                     .lineLimit(1)
                     .layoutPriority(0)
             }
@@ -890,6 +908,24 @@ struct DepartView: View {
         return "\(vehicle.name) 第\(ordinal)辆"
     }
 
+    private var startBarVisible: Bool { !showsInPageRide && !draft.items.isEmpty }
+
+    /// 行动区实测高度约 151pt：确认条 19 + 两颗 52pt 按钮 + 8pt 间距 + 上下内边距。
+    /// 再留 17pt 余量，宁可早一点固定到底部，也不要在接近满屏时出现「差一点」的挤压。
+    private var startBarFitsInline: Bool {
+        guard startBarVisible, scrollViewportHeight > 0, scrollContentHeight > 0 else { return false }
+        return scrollContentHeight + 168 <= scrollViewportHeight
+    }
+
+    private var showsInlineStartBar: Bool { startBarFitsInline }
+
+    private var showsPinnedStartBar: Bool { startBarVisible && !startBarFitsInline }
+
+    /// 首帧还没测到内容高度时不显示按钮，避免先钉在底部再跳到内容末尾的闪动。
+    private var startBar: some View {
+        startButton.opacity(scrollContentHeight > 0 ? 1 : 0)
+    }
+
     private var startButton: some View {
         VStack(spacing: 0) {
             departureChecks
@@ -899,7 +935,9 @@ struct DepartView: View {
     }
 
     private var startButtonCore: some View {
-        HStack(spacing: 10) {
+        // Base Button dock：移动端避免并排大按钮（本地化后长文案会顶到圆角），
+        // 次行动在上、主行动在下，两者同为 52pt 并保持 8pt 间距。
+        VStack(spacing: 8) {
             Button {
                 beginStart(.now)
             } label: {
@@ -910,9 +948,9 @@ struct DepartView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
                     .background(canTap ? Color.white : Theme.lightField)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                             .stroke(canTap ? Theme.separator : Color.clear, lineWidth: 1)
                     }
             }
@@ -942,7 +980,7 @@ struct DepartView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
                 .background(canTap ? Color.black : Theme.lightField)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
             }
             .buttonStyle(SolidPressStyle())
             .accessibilityLabel(ctaTitle)
@@ -1193,7 +1231,7 @@ struct DepartView: View {
                         .foregroundStyle(Theme.textPrimary)
                         .frame(maxWidth: .infinity, minHeight: 42)
                         .background(Theme.background)
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                 }
                 .buttonStyle(CardPressStyle(scale: 0.98))
 
@@ -1206,16 +1244,16 @@ struct DepartView: View {
                         .foregroundStyle(Color.white)
                         .frame(maxWidth: .infinity, minHeight: 42)
                         .background(Theme.primary)
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                 }
                 .buttonStyle(CardPressStyle(scale: 0.98))
             }
         }
         .padding(14)
         .background(Color.white)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
                 .stroke(Theme.cardStroke, lineWidth: 1)
         }
     }
@@ -1312,9 +1350,9 @@ struct DepartView: View {
                     endPoint: .bottom
                 )
             )
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
                     .stroke(Color.white.opacity(0.08), lineWidth: 1)
             }
         }
@@ -1414,9 +1452,9 @@ struct DepartView: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.background)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                 .stroke(Theme.cardStroke.opacity(0.8), lineWidth: 1)
         }
     }
@@ -1438,9 +1476,9 @@ struct DepartView: View {
                     .foregroundStyle(Theme.textPrimary)
                     .frame(maxWidth: .infinity, minHeight: 52)
                     .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                             .stroke(Theme.cardStroke, lineWidth: 1)
                     }
             }
@@ -1455,7 +1493,7 @@ struct DepartView: View {
                     .foregroundStyle(Color.white)
                     .frame(maxWidth: .infinity, minHeight: 52)
                     .background(Theme.primary)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
             }
             .buttonStyle(CardPressStyle(scale: 0.98))
         }
@@ -1889,3 +1927,10 @@ private struct DepartVehicleThumb: View {
     }
 }
 
+/// 出发页滚动内容高度：只测卡片内容，不含底部行动区，避免按钮进出内容流时来回抖动。
+private struct DepartScrollContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}

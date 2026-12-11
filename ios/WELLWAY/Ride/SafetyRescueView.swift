@@ -587,7 +587,7 @@ struct SafetyRescueView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
                 .background(hasLocation ? Color.black : Theme.lightField)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         }
         .buttonStyle(SolidPressStyle())
         .disabled(!hasLocation)

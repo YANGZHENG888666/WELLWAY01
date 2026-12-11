@@ -11,7 +11,7 @@ enum PlaceNameService {
         // 城市层级优先：限行查询按城市命中，不能先返回「陆家嘴」这类街区名。
         if let locality = placemark.locality, !locality.isEmpty,
            let sub = placemark.subLocality, !sub.isEmpty {
-            return "\(locality)·\(sub)"
+            return "\(locality) \(sub)"
         }
         if let locality = placemark.locality, !locality.isEmpty { return locality }
         if let name = placemark.name, !name.isEmpty { return name }
