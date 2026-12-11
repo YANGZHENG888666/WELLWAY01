@@ -263,7 +263,8 @@
     .kpi .k-ico svg { width:15px; height:15px; stroke:currentColor; fill:none; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
     .kpi .k-num { font-size:26px; line-height:33px; font-weight:600; letter-spacing:-.02em; margin-top:6px; font-variant-numeric:tabular-nums; white-space:nowrap; }
     .kpi .k-num small { font-size:12.5px; font-weight:500; color:var(--td-text-2); margin-left:3px; letter-spacing:0; }
-    .kpi .k-extra { font-size:11.5px; color:var(--td-text-3); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .kpi .k-extra { display:flex; flex-direction:column; gap:2px; margin-top:2px; font-size:11.5px; line-height:15px; color:var(--td-text-3); font-variant-numeric:tabular-nums; }
+    .kpi .k-extra > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .kpi.live .k-ico { background:var(--td-success-1); color:var(--td-success); }
     .kpi.live .k-num { color:var(--td-success); }
     .live-dot { display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--td-success); margin-right:5px; vertical-align:1px; animation:livePulse 2s infinite; }
@@ -1265,7 +1266,7 @@
         <div class="kpi card ${c.cls}">
           <div class="k-top"><span class="k-lbl">${c.l}</span><span class="k-ico">${c.ico}</span></div>
           <div class="k-num">${c.num}<small>${c.unit}</small></div>
-          <div class="k-extra">${c.ex}</div>
+          <div class="k-extra">${String(c.ex).split(' · ').map(t => `<span>${t}</span>`).join('')}</div>
         </div>`).join('');
 
       /* ---------- 近 30 日趋势（次数柱 + 里程折线） ---------- */
