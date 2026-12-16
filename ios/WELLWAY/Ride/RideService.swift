@@ -47,6 +47,8 @@ struct RideSummary {
     var analysis: RideAnalysis = .empty
     /// 按里程展开的海拔采样，用于总结页的海拔曲线；没有海拔数据时留空。
     var elevationProfile: [RideElevationPoint] = []
+    /// 本次骑行使用的车型名称，供分享长图副标题展示；旧调用点可缺省。
+    var vehicleName: String? = nil
 }
 
 /// 骑行引擎：后台定位 → 轨迹点 → 打卡判定 → 结束保存 → 徽章发放
@@ -96,6 +98,11 @@ final class RideService: NSObject, CLLocationManagerDelegate {
     private var lastBearing: Double?
     private var pendingPoints: [RidePointInsert] = []
     private var pendingCheckins: [RideCheckinInsert] = []
+    /// 已开始本地记录、但云端 ride_records 尚未返回时，提前采集的轨迹样本
+    /// 会先留在 trackSamples；拿到 rideId 后再一次性回填到 pendingPoints。
+    private var queuedSampleCount = 0
+    private var didBackfillPendingData = false
+    private var hasStartedInitialRecord = false
     /// 轨迹样本与 track 同步增长，快照需要原始时间戳，不能只留坐标
     private var trackSamples: [RideTrackSample] = []
     private var lastSnapshotAt = Date.distantPast
@@ -148,11 +155,10 @@ final class RideService: NSObject, CLLocationManagerDelegate {
 
     // MARK: - 开始 / 暂停 / 结束
 
-    func start() async {
-        if let resumeSession {
-            await restore(from: resumeSession)
-            return
-        }
+    /// 先启动本地定位与计时，不等待云端建记录。
+    /// 确认使用外部地图前调用它，可保证跳转瞬间定位已在采集，不丢最初路段。
+    func startLocalIfNeeded() {
+        guard resumeSession == nil, phase == .idle else { return }
         Task { await NotificationHelper.requestAuthorizationIfNeeded() }
         phase = .riding
         trackSamples.removeAll()
@@ -162,6 +168,10 @@ final class RideService: NSObject, CLLocationManagerDelegate {
         maxSpeedKmh = 0
         finalAnalysis = .empty
         lastAltitudeM = nil
+        lastLocation = nil
+        lastBearing = nil
+        lastLat = nil
+        lastLng = nil
         durationS = 0
         settledDurationS = 0
         segmentStartedAt = Date()
@@ -170,6 +180,30 @@ final class RideService: NSObject, CLLocationManagerDelegate {
         pendingPoints.removeAll()
         pendingCheckins.removeAll()
         checkedCheckpointIds.removeAll()
+        queuedSampleCount = 0
+        didBackfillPendingData = false
+        hasStartedInitialRecord = false
+        rideId = nil
+
+        manager.startUpdatingLocation()
+        startTicker()
+        persistSnapshot(force: true)
+    }
+
+    func start() async {
+        if let resumeSession {
+            await restore(from: resumeSession)
+            return
+        }
+        startLocalIfNeeded()
+        guard !hasStartedInitialRecord else { return }
+        hasStartedInitialRecord = true
+        await createInitialRecordAndFinishStart()
+    }
+
+    /// 云端建记录与 schema 探测放到定位启动之后，期间到达的轨迹点会在
+    /// rideId 就绪后统一回填，避免跳转外部地图的几秒内出现数据空洞。
+    private func createInitialRecordAndFinishStart() async {
 
         // 先建骑行记录(状态 riding),后续轨迹都挂到它下面
         let insert = RideRecordInsert(
@@ -194,9 +228,11 @@ final class RideService: NSObject, CLLocationManagerDelegate {
             errorMessage = error.wellwayUserMessage
         }
 
-        manager.startUpdatingLocation()
-        startTicker()
         await probeSchemaSupport()
+        backfillPendingDataIfNeeded()
+        if !pendingPoints.isEmpty {
+            await flushPoints()
+        }
         persistSnapshot(force: true)
         // 自由骑行没有路线也没有行程计划：不参与同路统计，也不写在线位置。
         if !isFreeRide, let tripId = TripSession.shared.tripId {
@@ -224,6 +260,8 @@ final class RideService: NSObject, CLLocationManagerDelegate {
         track = session.track.map(\.coordinate)
         trackSamples = session.track
         checkedCheckpointIds = Set(session.checkedCheckpointIds)
+        queuedSampleCount = trackSamples.count
+        didBackfillPendingData = true
         pendingPoints.removeAll()
         pendingCheckins.removeAll()
         if let last = session.track.last {
@@ -376,16 +414,23 @@ final class RideService: NSObject, CLLocationManagerDelegate {
             ? max(0, now.timeIntervalSince(segmentStartedAt ?? now))
             : 0
         let liveDuration = settledDurationS + openSegment
-        let pending = pendingPoints.compactMap { insert -> RideTrackSample? in
-            guard let date = isoFormatter.date(from: insert.recordedAt) else { return nil }
-            return RideTrackSample(
-                lat: insert.lat,
-                lng: insert.lng,
-                recordedAt: date,
-                speedKmh: insert.speedKmh,
-                bearing: insert.bearing,
-                altitude: insert.altitude
-            )
+        let pending: [RideTrackSample]
+        if rideId == nil || !didBackfillPendingData {
+            // 提前采集但尚未入队的轨迹直接带入快照；恢复时会按时间窗去重，
+            // 即使进程在云端建记录前被杀，也能补齐整段轨迹。
+            pending = Array(trackSamples.suffix(5000))
+        } else {
+            pending = pendingPoints.compactMap { insert -> RideTrackSample? in
+                guard let date = isoFormatter.date(from: insert.recordedAt) else { return nil }
+                return RideTrackSample(
+                    lat: insert.lat,
+                    lng: insert.lng,
+                    recordedAt: date,
+                    speedKmh: insert.speedKmh,
+                    bearing: insert.bearing,
+                    altitude: insert.altitude
+                )
+            }
         }
         return ActiveRideSession(
             userId: userId,
@@ -510,7 +555,8 @@ final class RideService: NSObject, CLLocationManagerDelegate {
             splits: RideSplitBuilder.splits(from: trackSamples),
             speedProfile: RideSpeedAnalyzer.profile(samples: trackSamples),
             analysis: finalAnalysis,
-            elevationProfile: RideAnalyzer.elevationProfile(samples: trackSamples)
+            elevationProfile: RideAnalyzer.elevationProfile(samples: trackSamples),
+            vehicleName: vehicleName
         )
     }
 
@@ -544,7 +590,8 @@ final class RideService: NSObject, CLLocationManagerDelegate {
                 splits: RideSplitBuilder.splits(from: trackSamples),
                 speedProfile: RideSpeedAnalyzer.profile(samples: trackSamples),
                 analysis: finalAnalysis,
-                elevationProfile: RideAnalyzer.elevationProfile(samples: trackSamples)
+                elevationProfile: RideAnalyzer.elevationProfile(samples: trackSamples),
+                vehicleName: vehicleName
             )
         }
 
@@ -673,7 +720,8 @@ final class RideService: NSObject, CLLocationManagerDelegate {
             splits: RideSplitBuilder.splits(from: trackSamples),
             speedProfile: RideSpeedAnalyzer.profile(samples: trackSamples),
             analysis: finalAnalysis,
-            elevationProfile: RideAnalyzer.elevationProfile(samples: trackSamples)
+            elevationProfile: RideAnalyzer.elevationProfile(samples: trackSamples),
+            vehicleName: vehicleName
         )
     }
 
@@ -849,45 +897,77 @@ final class RideService: NSObject, CLLocationManagerDelegate {
         if delta > 2 {
             distanceM += delta
         }
-        track.append(loc.coordinate)
-        trackSamples.append(RideTrackSample(
+        let sample = RideTrackSample(
             lat: loc.coordinate.latitude,
             lng: loc.coordinate.longitude,
             recordedAt: loc.timestamp,
             speedKmh: speedKmh,
             bearing: lastBearing,
             altitude: loc.verticalAccuracy > 0 && loc.altitude.isFinite ? loc.altitude : nil
-        ))
+        )
+        track.append(loc.coordinate)
+        trackSamples.append(sample)
+
+        // 打卡判定不依赖 rideId；即使记录还在创建，也能先记住命中情况。
+        checkCheckpoints(at: loc)
 
         guard let rideId else {
             persistSnapshot()
             return
         }
-        pendingPoints.append(RidePointInsert(
-            rideId: rideId,
-            lat: loc.coordinate.latitude,
-            lng: loc.coordinate.longitude,
-            speedKmh: speedKmh,
-            recordedAt: isoFormatter.string(from: loc.timestamp),
-            bearing: supportsExtras == true ? lastBearing : nil,
-            altitude: supportsAltitude == true ? (loc.verticalAccuracy > 0 && loc.altitude.isFinite ? loc.altitude : nil) : nil
-        ))
-
-        checkCheckpoints(at: loc)
-
-        if pendingPoints.count >= 30 {
-            Task { await self.flushPoints() }
+        if didBackfillPendingData {
+            pendingPoints.append(pointInsert(from: sample, rideId: rideId))
+            queuedSampleCount = trackSamples.count
+            if pendingPoints.count >= 30 {
+                Task { await self.flushPoints() }
+            }
         }
         persistSnapshot()
     }
 
+    private func pointInsert(from sample: RideTrackSample, rideId: UUID) -> RidePointInsert {
+        RidePointInsert(
+            rideId: rideId,
+            lat: sample.lat,
+            lng: sample.lng,
+            speedKmh: sample.speedKmh,
+            recordedAt: isoFormatter.string(from: sample.recordedAt),
+            bearing: supportsExtras == true ? sample.bearing : nil,
+            altitude: supportsAltitude == true ? sample.altitude : nil
+        )
+    }
+
+    /// 把建记录期间提前采集的轨迹与打卡点补入待上传队列，只执行一次。
+    private func backfillPendingDataIfNeeded() {
+        guard let rideId, !didBackfillPendingData else { return }
+        let startIndex = min(queuedSampleCount, trackSamples.count)
+        if startIndex < trackSamples.count {
+            pendingPoints.append(contentsOf: trackSamples[startIndex...].map {
+                pointInsert(from: $0, rideId: rideId)
+            })
+        }
+        queuedSampleCount = trackSamples.count
+
+        let queuedCheckpointIds = Set(pendingCheckins.map(\.checkpointId))
+        for checkpoint in checkpoints
+        where checkedCheckpointIds.contains(checkpoint.id)
+            && !queuedCheckpointIds.contains(checkpoint.id) {
+            pendingCheckins.append(RideCheckinInsert(
+                rideId: rideId,
+                checkpointId: checkpoint.id,
+                userId: userId
+            ))
+        }
+        didBackfillPendingData = true
+    }
+
     private func checkCheckpoints(at loc: CLLocation) {
         for cp in checkpoints {
-            guard !checkedCheckpointIds.contains(cp.id), let lat = cp.lat, let lng = cp.lng else { continue }
-            let target = CLLocation(latitude: lat, longitude: lng)
+            guard !checkedCheckpointIds.contains(cp.id), let coordinate = cp.wgsCoordinate else { continue }
+            let target = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
             if loc.distance(from: target) <= Double(cp.radiusM) {
                 checkedCheckpointIds.insert(cp.id)
-                if let rideId {
+                if let rideId, didBackfillPendingData {
                     pendingCheckins.append(RideCheckinInsert(
                         rideId: rideId,
                         checkpointId: cp.id,

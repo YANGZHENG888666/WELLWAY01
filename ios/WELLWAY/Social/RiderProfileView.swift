@@ -704,14 +704,8 @@ private struct RiderHeroTexture: View {
 // MARK: - 编辑匿名主页
 
 struct RiderProfileEditView: View {
+    @Environment(AuthManager.self) private var auth
     @State private var store = RiderProfileStore.shared
-
-    private let avatarColumns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12)
-    ]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -736,28 +730,9 @@ struct RiderProfileEditView: View {
 
     private var avatarSection: some View {
         section("预设头像") {
-            LazyVGrid(columns: avatarColumns, spacing: 14) {
-                ForEach(RiderAvatarStyle.allCases) { style in
-                    Button {
-                        Haptics.selection()
-                        store.me.avatar = style
-                    } label: {
-                        VStack(spacing: 6) {
-                            RiderPortraitView(style: style, size: 56)
-                            .overlay {
-                                Circle()
-                                    .stroke(store.me.avatar == style ? Color.black : Color.clear, lineWidth: 2)
-                                    .padding(-3)
-                            }
-                            Text(style.title)
-                                .font(.system(size: 11))
-                                .foregroundStyle(store.me.avatar == style ? Theme.textPrimary : Theme.textSecondary)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(SolidPressStyle())
-                }
+            PresetAvatarPicker(selection: store.me.avatar) { style in
+                store.me.avatar = style
+                Task { await auth.updatePresetAvatar(style) }
             }
             Text("只提供预设头像，不支持上传照片")
                 .font(.system(size: 11))

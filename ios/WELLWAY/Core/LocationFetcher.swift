@@ -23,14 +23,34 @@ enum PlaceNameService {
 /// 调用方会一直停在加载态。统一加一道超时，到点取消本次反查并返回 nil，
 /// 让上层继续走兜底接口或失败文案。
 enum GeocodingService {
+    /// 入参为 WGS-84；国内 Apple 反向地理编码需要 GCJ-02。
     static func firstPlacemark(for location: CLLocation, timeout: TimeInterval = 3) async -> CLPlacemark? {
-        await withCheckedContinuation { continuation in
+        let coordinate = GeoCoordinate.wgs84ToGCJ02(location.coordinate)
+        let geocodedLocation = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        return await withCheckedContinuation { continuation in
             let gate = ResumeGate(continuation)
-            gate.start(location)
+            gate.start(geocodedLocation)
             DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
                 gate.cancelAndFinish()
             }
         }
+    }
+
+    /// 地址文本 → WGS-84 坐标。常去目的地只保存地名时，用它解析出真实终点再做路线规划。
+    static func coordinates(
+        for addressString: String,
+        timeout: TimeInterval = 8
+    ) async -> CLLocationCoordinate2D? {
+        let query = addressString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return nil }
+        let mapCoordinate = await withCheckedContinuation { continuation in
+            let gate = CoordinateResumeGate(continuation)
+            gate.start(query)
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
+                gate.cancelAndFinish()
+            }
+        }
+        return mapCoordinate.map { GeoCoordinate.gcj02ToWGS84($0) }
     }
 
     /// 回调与超时可能同时到达，用锁保证 continuation 只 resume 一次。
@@ -60,6 +80,36 @@ enum GeocodingService {
             continuation = nil
             lock.unlock()
             pending?.resume(returning: placemark)
+        }
+    }
+
+    /// 正向地理编码同样存在「回调与超时同时到达」的可能，用锁保证只恢复一次。
+    private final class CoordinateResumeGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private let geocoder = CLGeocoder()
+        private var continuation: CheckedContinuation<CLLocationCoordinate2D?, Never>?
+
+        init(_ continuation: CheckedContinuation<CLLocationCoordinate2D?, Never>) {
+            self.continuation = continuation
+        }
+
+        func start(_ query: String) {
+            geocoder.geocodeAddressString(query) { [weak self] placemarks, _ in
+                self?.finish(placemarks?.first?.location?.coordinate)
+            }
+        }
+
+        func cancelAndFinish() {
+            geocoder.cancelGeocode()
+            finish(nil)
+        }
+
+        private func finish(_ coordinate: CLLocationCoordinate2D?) {
+            lock.lock()
+            let pending = continuation
+            continuation = nil
+            lock.unlock()
+            pending?.resume(returning: coordinate)
         }
     }
 }

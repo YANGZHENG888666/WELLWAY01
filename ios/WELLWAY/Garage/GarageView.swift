@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import CoreLocation
 
 /// 车库：我的车辆 + 选择目的地(Figma「首页PitHouse」135:475,1:1 设计还原)
 struct GarageView: View {
@@ -18,6 +19,8 @@ struct GarageView: View {
     @State private var recentRidesByVehicle: [UUID: RecentRide] = [:]
     /// 「上次骑行」是否已完成首轮加载，用于区分「加载中」与「真的没有记录」
     @State private var recentRidesLoaded = false
+    /// 历史行程推断出的常去目的地：按时段、目的地聚类和最近活跃度加权。
+    @State private var frequentDestination: FrequentDestination?
     /// 首次拉取车辆完成前显示加载态，避免「还没有车辆」假空态闪现
     @State private var isInitialLoading = true
     var showsBackButton: Bool = false
@@ -46,7 +49,8 @@ struct GarageView: View {
                         rideStatsByVehicle: rideStatsByVehicle,
                         rideStatsLoaded: rideStatsLoaded,
                         recentRidesByVehicle: recentRidesByVehicle,
-                        recentRidesLoaded: recentRidesLoaded
+                        recentRidesLoaded: recentRidesLoaded,
+                        frequentDestination: frequentDestination
                     )
                 }
             } else {
@@ -174,22 +178,24 @@ struct GarageView: View {
                 latestByVehicle[vehicleId] = row
             }
 
-            var routeNames: [Int: String] = [:]
-            let routeIds = Set(latestByVehicle.values.compactMap(\.routeId))
-            if !routeIds.isEmpty {
-                // 只取 id/name 两列(完整 Route 解码要求全部字段，用小行避免失败)
-                if let routes: [RouteNameRow] = try? await auth.client
+            var routeMeta: [Int: RouteMetaRow] = [:]
+            let historyRouteIds = Set(rows.compactMap(\.routeId))
+            if !historyRouteIds.isEmpty {
+                // 常去目的地按路线终点聚类，因此这里一起取 end_name；
+                // 用轻量行解码，避免完整 Route 字段缺失时整块数据解码失败。
+                if let routes: [RouteMetaRow] = try? await auth.client
                     .from("routes")
-                    .select("id, name")
-                    .in("id", values: Array(routeIds))
+                    .select("id, name, end_name, distance_m, duration_min")
+                    .in("id", values: Array(historyRouteIds))
                     .execute()
                     .value {
-                    routeNames = Dictionary(uniqueKeysWithValues: routes.map { ($0.id, $0.name) })
+                    routeMeta = Dictionary(uniqueKeysWithValues: routes.map { ($0.id, $0) })
                 }
 
                 // 「上次骑行」的缩略轨迹要用这条路线自己的 checkpoint。之前只缓存了
                 // 首页前 6 条路线的点，骑到第 7 条以后就退化成一张地图图标。
-                let missing = routeIds.subtracting(routeCheckpoints.keys)
+                // 常去目的地的坐标聚类也要用同一批数据，因此一次取回历史里出现过的路线。
+                let missing = historyRouteIds.subtracting(routeCheckpoints.keys)
                 if !missing.isEmpty,
                    let checkpoints: [Checkpoint] = try? await auth.client
                        .from("checkpoints")
@@ -205,11 +211,20 @@ struct GarageView: View {
                     routeCheckpoints = grouped
                 }
             }
+            // 每条历史路线的最后一个打卡点就是本次骑行的实际终点附近；
+            // 名称不同但在 700m 内的终点归为同一目的地习惯。
+            var routeEndCoordinates: [Int: CLLocationCoordinate2D] = [:]
+            for routeId in historyRouteIds {
+                guard let points = routeCheckpoints[routeId],
+                      let last = points.max(by: { $0.seq < $1.seq }),
+                      let coordinate = last.wgsCoordinate else { continue }
+                routeEndCoordinates[routeId] = coordinate
+            }
             recentRidesLoaded = true
             recentRidesByVehicle = latestByVehicle.mapValues { row in
                 RecentRide(
                     id: row.id,
-                    routeName: row.routeId.flatMap { routeNames[$0] },
+                    routeName: row.routeId.flatMap { routeMeta[$0]?.name },
                     recordName: row.name ?? UserDefaults.standard.string(forKey: "rideName-\(row.id.uuidString)"),
                     startedAt: row.startedAt.flatMap { ISO8601DateFormatter.wellwayDate(from: $0) },
                     distanceM: Int(row.distanceM.rounded()),
@@ -219,6 +234,11 @@ struct GarageView: View {
                     routeId: row.routeId
                 )
             }
+            frequentDestination = inferFrequentDestination(
+                rows: rows,
+                routeMeta: routeMeta,
+                routeEndCoordinates: routeEndCoordinates
+            )
         } catch {
             // 静默失败，保持上一次数据；仍结束加载态，避免一直停在占位
             if recentRidesByVehicle.isEmpty { recentRidesLoaded = true }
@@ -245,8 +265,163 @@ struct GarageView: View {
             .eq("status", value: "completed")
             .in("vehicle_id", values: vehicleIds.map { $0.uuidString })
             .order("started_at", ascending: false)
+            .limit(200)
             .execute()
             .value
+    }
+
+    /// 从最近 200 次真实行程里推断「这个时间通常去哪里」。
+    ///
+    /// 只看已完成、且绑定路线的行程：路线终点名就是目的地的稳定语义名称。
+    /// 评分同时考虑出发时段接近度、工作日/周末习惯、目的地重复次数和最近活跃度；
+    /// 同类目的地按终点坐标（700m 内）和名称做轻量归一化聚类，
+    /// 至少重复到访 2 次才输出，避免把偶然一次行程说成「常去」。
+    private func inferFrequentDestination(rows: [RecentRideRow],
+                                          routeMeta: [Int: RouteMetaRow],
+                                          routeEndCoordinates: [Int: CLLocationCoordinate2D],
+                                          now: Date = Date()) -> FrequentDestination? {
+        struct Candidate {
+            let normalizedName: String
+            var displayName: String
+            var visits: Int
+            var timeMatchedVisits: Int
+            var weightedScore: Double
+            var endpoint: CLLocationCoordinate2D?
+            var nameCounts: [String: Int]
+            var routeIds: Set<Int>
+            var historyRides: [DestinationHistoryRide]
+        }
+
+        let calendar = Calendar.current
+        let nowHour = Double(calendar.component(.hour, from: now))
+            + Double(calendar.component(.minute, from: now)) / 60
+        let nowIsWeekend = calendar.isDateInWeekend(now)
+        var candidates: [Candidate] = []
+
+        for row in rows {
+            guard let routeId = row.routeId,
+                  let endName = routeMeta[routeId]?.endName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !endName.isEmpty,
+                  let startedAt = row.startedAt.flatMap({ ISO8601DateFormatter.wellwayDate(from: $0) }) else {
+                continue
+            }
+
+            let ageDays = now.timeIntervalSince(startedAt) / 86_400
+            guard ageDays >= 0, ageDays <= 180 else { continue }
+
+            let rideHour = Double(calendar.component(.hour, from: startedAt))
+                + Double(calendar.component(.minute, from: startedAt)) / 60
+            let hourGap = min(abs(rideHour - nowHour), 24 - abs(rideHour - nowHour))
+            let timeFit: Double
+            switch hourGap {
+            case ...1.5: timeFit = 1.0
+            case ...3: timeFit = 0.75
+            case ...5: timeFit = 0.40
+            default: timeFit = 0.12
+            }
+
+            let sameDayType = calendar.isDateInWeekend(startedAt) == nowIsWeekend
+            let dayFit = sameDayType ? 1.0 : 0.80
+            // 三个月内权重最高，半年外不再参与；不把很早以前的偶发目的地当成当前习惯。
+            let recency = 0.40 + 0.60 * exp(-ageDays / 80)
+            let weight = timeFit * dayFit * recency
+
+            let normalizedName = normalizeDestinationName(endName)
+            guard !normalizedName.isEmpty else { continue }
+
+            let historyRide = DestinationHistoryRide(
+                id: row.id,
+                routeId: routeId,
+                routeName: routeMeta[routeId]?.name,
+                startedAt: startedAt,
+                distanceM: Int(max(0, row.distanceM).rounded()),
+                durationS: row.durationS,
+                routeDistanceM: routeMeta[routeId]?.distanceM.map { Int(max(0, $0).rounded()) },
+                routeDurationMin: routeMeta[routeId]?.durationMin
+            )
+
+            let endpoint = routeEndCoordinates[routeId]
+            if let index = candidates.firstIndex(where: { candidate in
+                if let lhs = candidate.endpoint, let rhs = endpoint {
+                    let distance = distanceMeters(lhs, rhs)
+                    // 坐标足够近就直接视为同一片区；同名地点允许 3km 的终点误差，
+                    // 但不会把异地同名地点并成一个。
+                    return distance <= 700
+                        || (isSameDestination(candidate.normalizedName, normalizedName) && distance <= 3_000)
+                }
+                return isSameDestination(candidate.normalizedName, normalizedName)
+            }) {
+                candidates[index].visits += 1
+                candidates[index].weightedScore += weight
+                if timeFit >= 0.75 { candidates[index].timeMatchedVisits += 1 }
+                candidates[index].nameCounts[endName, default: 0] += 1
+                if candidates[index].endpoint == nil { candidates[index].endpoint = endpoint }
+                candidates[index].routeIds.insert(routeId)
+                candidates[index].historyRides.append(historyRide)
+            } else {
+                candidates.append(Candidate(
+                    normalizedName: normalizedName,
+                    displayName: endName,
+                    visits: 1,
+                    timeMatchedVisits: timeFit >= 0.75 ? 1 : 0,
+                    weightedScore: weight,
+                    endpoint: endpoint,
+                    nameCounts: [endName: 1],
+                    routeIds: [routeId],
+                    historyRides: [historyRide]
+                ))
+            }
+        }
+
+        let best = candidates
+            .filter { $0.visits >= 2 }
+            .max { lhs, rhs in
+                let left = lhs.weightedScore + Double(lhs.timeMatchedVisits) * 0.35
+                let right = rhs.weightedScore + Double(rhs.timeMatchedVisits) * 0.35
+                if left == right { return lhs.visits < rhs.visits }
+                return left < right
+            }
+
+        guard let best, best.visits >= 2 else { return nil }
+        // 同一片区可能有多个相近但不同名的上车点；展示到访次数最多的那个名称。
+        let displayName = best.nameCounts.max { lhs, rhs in
+            if lhs.value == rhs.value { return lhs.key.count < rhs.key.count }
+            return lhs.value < rhs.value
+        }?.key ?? best.displayName
+        return FrequentDestination(
+            name: displayName,
+            visitCount: best.visits,
+            latitude: best.endpoint?.latitude,
+            longitude: best.endpoint?.longitude,
+            routeIds: Array(best.routeIds).sorted(),
+            historyRides: best.historyRides.sorted { $0.startedAt > $1.startedAt }
+        )
+    }
+
+    private func normalizeDestinationName(_ raw: String) -> String {
+        let folded = raw.folding(
+            options: [.caseInsensitive, .diacriticInsensitive],
+            locale: Locale(identifier: "zh_CN")
+        )
+        return folded
+            .filter { !$0.isWhitespace && !$0.isPunctuation && !$0.isSymbol }
+            .replacingOccurrences(of: "附近", with: "")
+    }
+
+    /// 只合并高度相似的名称：完全相等，或至少 3 个字符的包含关系。
+    /// 不用编辑距离，避免把相邻但不同的地点误并成一个。
+    private func isSameDestination(_ lhs: String, _ rhs: String) -> Bool {
+        guard !lhs.isEmpty, !rhs.isEmpty else { return false }
+        if lhs == rhs { return true }
+        let shorter = min(lhs.count, rhs.count)
+        guard shorter >= 3 else { return false }
+        return lhs.contains(rhs) || rhs.contains(lhs)
+    }
+
+    private func distanceMeters(_ lhs: CLLocationCoordinate2D,
+                                _ rhs: CLLocationCoordinate2D) -> Double {
+        CLLocation(latitude: lhs.latitude, longitude: lhs.longitude)
+            .distance(from: CLLocation(latitude: rhs.latitude, longitude: rhs.longitude))
     }
 
     /// 拉取首页推荐路线(与热力轨迹 tab 相同查询，取前 6 条便于横向滑动)
@@ -255,7 +430,7 @@ struct GarageView: View {
             let client = auth.client
             let loaded: [Route] = try await client
                 .from("routes")
-                .select("id, name, start_name, end_name, distance_m, elevation_m, difficulty, duration_min, map_url, cover_image_url, province, city")
+                .select("id, name, start_name, end_name, distance_m, elevation_m, duration_min, map_url, cover_image_url, province, city")
                 .eq("is_active", value: true)
                 .order("id")
                 .limit(6)
@@ -306,10 +481,20 @@ private struct RecentRideRow: Decodable {
     var hasRecordedTrack: Bool { distanceM >= 50 }
 }
 
-/// 路线名查询用最小行(id + name)
-private struct RouteNameRow: Decodable {
+/// 路线查询用最小行(id + name + 终点名)
+private struct RouteMetaRow: Decodable {
     let id: Int
     let name: String
+    let endName: String?
+    let distanceM: Double?
+    let durationMin: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case endName = "end_name"
+        case distanceM = "distance_m"
+        case durationMin = "duration_min"
+    }
 }
 
 

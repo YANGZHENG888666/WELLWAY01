@@ -539,10 +539,11 @@ struct SafetyRescueView: View {
         of kind: RescueKind,
         around coordinate: CLLocationCoordinate2D
     ) async throws -> [RescuePlace] {
+        let searchCenter = GeoCoordinate.wgs84ToGCJ02(coordinate)
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = kind.query
         request.region = MKCoordinateRegion(
-            center: coordinate,
+            center: searchCenter,
             latitudinalMeters: nearbySearchRadius * 2,
             longitudinalMeters: nearbySearchRadius * 2
         )
@@ -558,9 +559,10 @@ struct SafetyRescueView: View {
             let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !name.isEmpty else { return nil }
 
+            let itemWGS = GeoCoordinate.gcj02ToWGS84(itemCoordinate)
             let target = CLLocation(
-                latitude: itemCoordinate.latitude,
-                longitude: itemCoordinate.longitude
+                latitude: itemWGS.latitude,
+                longitude: itemWGS.longitude
             )
             let distance = origin.distance(from: target)
             guard distance <= nearbySearchRadius else { return nil }
@@ -602,8 +604,9 @@ struct SafetyRescueView: View {
 
     private var shareText: String {
         guard let coordinate else { return "" }
-        let lat = String(format: "%.6f", coordinate.latitude)
-        let lng = String(format: "%.6f", coordinate.longitude)
+        let mapCoordinate = GeoCoordinate.wgs84ToGCJ02(coordinate)
+        let lat = String(format: "%.6f", mapCoordinate.latitude)
+        let lng = String(format: "%.6f", mapCoordinate.longitude)
         let link = "https://maps.apple.com/?ll=\(lat),\(lng)&q=\(lat),\(lng)"
         return "我在骑行「\(routeName)」，需要帮助。我的位置：\n\(link)"
     }

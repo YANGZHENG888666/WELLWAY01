@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import MapKit
 import Observation
 
 /// WELL WAY 设计规范(Figma `wellway` 稿):浅灰背景、白卡片、黑白主色(无蓝色)
@@ -17,6 +18,101 @@ enum Haptics {
     /// 单选、收藏这类轻量状态切换
     static func selection() {
         UISelectionFeedbackGenerator().selectionChanged()
+    }
+}
+
+/// 全 App 统一的地图图层：浅色、深色、标准、卫星。
+/// 默认使用标准地图；选择结果通过同一个 AppStorage 同步到各张地图。
+enum WellwayMapLayer: String, CaseIterable, Identifiable {
+    case light
+    case dark
+    case standard
+    case satellite
+
+    static let storageKey = "wellwayMapLayer"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .light: return "浅色"
+        case .dark: return "深色"
+        case .standard: return "标准"
+        case .satellite: return "卫星"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .light: return "sun.max"
+        case .dark: return "moon.fill"
+        case .standard: return "map"
+        case .satellite: return "globe.asia.australia.fill"
+        }
+    }
+
+    var colorScheme: ColorScheme {
+        switch self {
+        case .light, .standard: return .light
+        case .dark, .satellite: return .dark
+        }
+    }
+
+    var interfaceStyle: UIUserInterfaceStyle {
+        switch self {
+        case .light, .standard: return .light
+        case .dark, .satellite: return .dark
+        }
+    }
+
+    /// 浅色底图上的路线需要深色描边，才能在路网里保持清晰。
+    var usesLightBasemap: Bool {
+        self == .light || self == .standard
+    }
+
+    var mapStyle: MapStyle {
+        switch self {
+        case .light:
+            return .standard(
+                elevation: .flat,
+                emphasis: .muted,
+                pointsOfInterest: .excludingAll,
+                showsTraffic: false
+            )
+        case .dark:
+            return .standard(
+                elevation: .flat,
+                emphasis: .automatic,
+                pointsOfInterest: .excludingAll,
+                showsTraffic: false
+            )
+        case .standard:
+            return .standard(
+                elevation: .flat,
+                emphasis: .automatic,
+                pointsOfInterest: .excludingAll,
+                showsTraffic: false
+            )
+        case .satellite:
+            return .imagery(elevation: .realistic)
+        }
+    }
+
+    var mapConfiguration: MKMapConfiguration {
+        switch self {
+        case .light:
+            let configuration = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+            configuration.pointOfInterestFilter = .excludingAll
+            configuration.showsTraffic = false
+            return configuration
+        case .dark, .standard:
+            let configuration = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .default)
+            configuration.pointOfInterestFilter = .excludingAll
+            configuration.showsTraffic = false
+            return configuration
+        case .satellite:
+            return MKImageryMapConfiguration(elevationStyle: .realistic)
+        }
     }
 }
 
@@ -1955,9 +2051,21 @@ struct WellwayChip: View {
 
 // MARK: - 定位点（Uber Base Location Puck）
 
+/// 全局导航箭头素材，模板渲染以跟随所在上下文着色。
+struct WellwayNavArrow: View {
+    var body: some View {
+        Image("NavArrow")
+            .renderingMode(.template)
+            .resizable()
+            .interpolation(.high)
+            .scaledToFit()
+            .accessibilityHidden(true)
+    }
+}
+
 /// 定位点的两种语义：
 /// - consumer：地图上的“我”，小尺寸、常驻
-/// - navigation：骑行导航中的车头，尺寸更大、带航向锥
+/// - navigation：骑行导航中的车头，尺寸更大、带导航箭头
 enum WellwayPuckMode {
     case consumer
     case navigation
@@ -1980,8 +2088,8 @@ enum WellwayPuckSize {
 
 /// 统一用户定位点。地图上的“我”只能从这里取，页面不再各画一个绿点。
 ///
-/// Consumer：12pt 核心 + 1.5pt 白描边 + 上方 16pt 的航向 V 形 + 12% 精度环。
-/// Navigation：72pt 基准白盘 + 6pt 品牌色描边 + 黑色航向锥。
+/// Consumer：12pt 核心 + 1.5pt 白描边 + 上方航向箭头 + 12% 精度环。
+/// Navigation：72pt 基准白盘 + 6pt 品牌色描边 + 黑色导航箭头。
 struct WellwayLocationPuck: View {
     var mode: WellwayPuckMode = .consumer
     /// 航向角，0 表示正北。
@@ -2026,11 +2134,11 @@ struct WellwayLocationPuck: View {
                     Circle().stroke(Color.white, lineWidth: 1.5)
                 }
 
-            Image(systemName: "chevron.up")
-                .font(.system(size: 9, weight: .bold))
+            WellwayNavArrow()
+                .frame(width: 13, height: 12)
                 .foregroundStyle(tint)
                 .rotationEffect(.degrees(heading))
-                .offset(y: -16)
+                .offset(y: -17)
         }
         .frame(width: 44, height: 44)
     }
@@ -2049,32 +2157,13 @@ struct WellwayLocationPuck: View {
                 .stroke(tint, lineWidth: max(4, diameter * 0.11))
                 .frame(width: diameter - 7, height: diameter - 7)
 
-            WellwayPuckCone()
-                .fill(Theme.darkBackground)
-                .frame(width: diameter * 0.34, height: diameter * 0.36)
+            WellwayNavArrow()
+                .frame(width: diameter * 0.36, height: diameter * 0.33)
+                .foregroundStyle(Theme.darkBackground)
                 .rotationEffect(.degrees(heading))
-                .offset(y: -diameter * 0.04)
+                .offset(y: -diameter * 0.025)
         }
         .frame(width: diameter, height: diameter)
-    }
-}
-
-/// 航向锥：尖端朝上，围绕定位点中心旋转。
-struct WellwayPuckCone: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.maxX, y: rect.maxY),
-            control: CGPoint(x: rect.midX + rect.width * 0.42, y: rect.midY)
-        )
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.midX, y: rect.minY),
-            control: CGPoint(x: rect.midX - rect.width * 0.42, y: rect.midY)
-        )
-        path.closeSubpath()
-        return path
     }
 }
 

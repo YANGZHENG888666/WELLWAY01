@@ -373,6 +373,16 @@ struct RideSummaryView: View {
         max(summary.record?.elevationGainM ?? 0, summary.localElevationGainM)
     }
 
+    private var effectiveMaxAltitude: Int? {
+        if let altitude = summary.analysis.maxAltitudeM, altitude > 0 {
+            return altitude
+        }
+        if let altitude = summary.elevationProfile.map(\.altitudeM).max(), altitude > 0 {
+            return Int(altitude.rounded())
+        }
+        return nil
+    }
+
     private var checkedCount: Int {
         checkpoints.filter { summary.checkedCheckpointIds.contains($0.id) }.count
     }
@@ -572,9 +582,6 @@ struct RideSummaryView: View {
             cells.append(("结束时间", end))
         }
         if !route.isFreeRide {
-            if !route.difficulty.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                cells.append(("路线难度", route.difficulty))
-            }
             if let durationMin = route.durationMin, durationMin > 0 {
                 cells.append(("计划用时", planDurationText(durationMin)))
             }
@@ -923,15 +930,50 @@ struct RideSummaryView: View {
         Task { @MainActor in
             defer { isPreparingShare = false }
             var payload: [Any] = [text]
-            if let image = await RideShareLongCardRenderer.image(
-                routeName: routeName,
-                dateText: dateText,
-                endpoints: endpoints,
-                metrics: metrics,
-                coordinates: coordinates
-            ) {
-                payload.append(image)
-            } else if let image = RideShareCardRenderer.image(
+            var appended = false
+            if hasTrack {
+                let visuals = RideShareLongCardVisualData(
+                    splits: summary.splits,
+                    speedProfile: summary.speedProfile,
+                    distanceM: summary.record?.distanceM ?? 0,
+                    durationS: summary.record?.durationS ?? 0,
+                    maxSpeedKmh: effectiveMaxSpeed,
+                    avgSpeedKmh: summary.record?.avgSpeedKmh ?? 0
+                )
+                let longData = RideShareLongCardData(
+                    routeName: routeName,
+                    vehicleName: summary.vehicleName,
+                    dateText: RideShareLongCardFormat.date(summary.record?.startedAt),
+                    distanceText: RideShareLongCardFormat.distanceKm(
+                        summary.record?.distanceM,
+                        hasTrack: hasTrack
+                    ),
+                    maxSpeedText: RideShareLongCardFormat.speed(
+                        effectiveMaxSpeed > 0 ? effectiveMaxSpeed : nil,
+                        hasTrack: hasTrack
+                    ),
+                    durationText: RideShareLongCardFormat.duration(summary.record?.durationS),
+                    avgSpeedText: RideShareLongCardFormat.speed(
+                        summary.record?.avgSpeedKmh,
+                        hasTrack: hasTrack
+                    ),
+                    maxAltitudeText: RideShareLongCardFormat.maxAltitude(
+                        effectiveMaxAltitude,
+                        hasTrack: hasTrack
+                    ),
+                    accelerationText: "--",
+                    avatarStyle: RiderProfileStore.shared.me.avatar,
+                    visuals: visuals
+                )
+                if let image = await RideShareLongCardRenderer.image(
+                    data: longData,
+                    coordinates: coordinates
+                ) {
+                    payload.append(image)
+                    appended = true
+                }
+            }
+            if !appended, let image = RideShareCardRenderer.image(
                 routeName: routeName,
                 dateText: dateText,
                 endpoints: endpoints,
@@ -1001,7 +1043,9 @@ struct RideSummaryView: View {
     /// 打卡点经纬度归一化为 0~1 单位点(纬度翻转，保证 y 向下)
     private func trackUnitPoints(_ checkpoints: [Checkpoint]) -> [CGPoint] {
         let coords = checkpoints.compactMap { cp -> (lat: Double, lng: Double)? in
-            guard let lat = cp.lat, let lng = cp.lng else { return nil }
+            guard let coordinate = cp.wgsLatLng else { return nil }
+            let lat = coordinate.lat
+            let lng = coordinate.lng
             return (lat, lng)
         }
         return trackUnitPoints(coordinates: coords.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) })
@@ -1218,7 +1262,13 @@ struct BadgeEarnedView: View {
 private struct RideSummaryTrackMap: View {
     let track: [CLLocationCoordinate2D]
 
+    @AppStorage(WellwayMapLayer.storageKey)
+    private var mapLayerRawValue = WellwayMapLayer.standard.rawValue
     @State private var image: UIImage?
+
+    private var mapLayer: WellwayMapLayer {
+        WellwayMapLayer(rawValue: mapLayerRawValue) ?? .standard
+    }
 
     private var validTrack: [CLLocationCoordinate2D] {
         guard !track.isEmpty else { return [] }
@@ -1229,7 +1279,7 @@ private struct RideSummaryTrackMap: View {
         GeometryReader { proxy in
             let size = proxy.size
             ZStack {
-                Theme.bandBackground
+                mapLayer.usesLightBasemap ? Theme.bandBackground : Theme.darkBackground
 
                 if let image {
                     Image(uiImage: image)
@@ -1248,11 +1298,12 @@ private struct RideSummaryTrackMap: View {
             .frame(width: size.width, height: size.height)
             .clipped()
             .task(id: taskKey(for: size)) {
-                guard image == nil, validTrack.count >= 2, size.width >= 24, size.height >= 24 else { return }
+                guard validTrack.count >= 2, size.width >= 24, size.height >= 24 else { return }
                 image = await RideTrackMapSnapshot.render(
                     track: validTrack,
                     size: size,
-                    showsEndpointLabels: true
+                    showsEndpointLabels: true,
+                    layer: mapLayer
                 )
             }
         }
@@ -1260,7 +1311,7 @@ private struct RideSummaryTrackMap: View {
 
     private func taskKey(for size: CGSize) -> String {
         guard let first = validTrack.first, let last = validTrack.last else { return "empty" }
-        return "\(Int(size.width))x\(Int(size.height))-\(validTrack.count)-"
+        return "\(mapLayer.rawValue)-\(Int(size.width))x\(Int(size.height))-\(validTrack.count)-"
             + "\(first.latitude),\(first.longitude)-\(last.latitude),\(last.longitude)"
     }
 }

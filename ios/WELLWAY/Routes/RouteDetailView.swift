@@ -35,6 +35,8 @@ struct RouteDetailView: View {
 
     @State private var showRiding = false
     @State private var pendingConnectorTarget: RideConnectorTarget?
+    /// 出发前确认「先记录再打开外部地图」时，交给骑行页在本地定位启动后执行跳转。
+    @State private var pendingExternalMap: PendingExternalMapOpen?
     @State private var showFullscreenMap = false
     @State private var checkedCheckpointIds: Set<Int> = []
     @State private var checkinsLoading = true
@@ -146,7 +148,7 @@ struct RouteDetailView: View {
             buttons: [
                 WellwayDialogButton(title: "导航到路线终点", role: .primary) {
                     let kind = navChoice.lastExternalKind ?? "amap"
-                    navChoice.openExternalMap(kind: kind, toStart: false)
+                    navChoice.stageExternalMapAfterRecording(kind: kind, toStart: false)
                     navChoice.onWellway?(nil)
                 }
             ],
@@ -191,7 +193,8 @@ struct RouteDetailView: View {
                 vehicleId: defaultVehicle?.id,
                 vehicleName: defaultVehicle?.name,
                 vehicleImageUrl: defaultVehicle?.imageUrl,
-                connectorTarget: pendingConnectorTarget
+                connectorTarget: pendingConnectorTarget,
+                pendingExternalMap: pendingExternalMap
             )
         }
         .fullScreenCover(isPresented: $showFullscreenMap) {
@@ -337,13 +340,11 @@ struct RouteDetailView: View {
                 value: route.durationMin.map { RideDurationText.metricParts(minutes: $0).value } ?? "-",
                 unit: route.durationMin.flatMap { RideDurationText.metricParts(minutes: $0).unit }
             )
-            statDivider
-            statColumn("难度", value: route.difficulty, unit: nil)
         }
         .frame(height: 72)
         .padding(.horizontal, 14)
         .wellwayBandCard()
-        // 四列按布局顺序念出来是「里程、爬升、用时、难度、20.0、km、120、m」，
+        // 三列按布局顺序念出来会变成「里程、爬升、用时、20.0、km、120、m」，
         // 标签和数值完全错位，必须合成一句
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(statCardAccessibilityLabel)
@@ -364,7 +365,6 @@ struct RouteDetailView: View {
             let unit = duration.unit ?? ""
             parts.append("预计用时 \(duration.value)\(unit.isEmpty ? "" : " " + unit)")
         }
-        parts.append("难度 \(route.difficulty)")
         return parts.joined(separator: "，")
     }
 
@@ -492,10 +492,7 @@ struct RouteDetailView: View {
         elevationAttempt = attempt
         let coordinates = checkpoints
             .sorted { $0.seq < $1.seq }
-            .compactMap { checkpoint -> CLLocationCoordinate2D? in
-                guard let lat = checkpoint.lat, let lng = checkpoint.lng else { return nil }
-                return CLLocationCoordinate2D(latitude: lat, longitude: lng)
-            }
+            .compactMap { $0.wgsCoordinate }
         guard coordinates.count >= 2 else {
             elevationLoading = false
             elevationFailed = true
@@ -519,9 +516,11 @@ struct RouteDetailView: View {
             // 途经点之间逐段算路再拼接。只算首尾会在地形图上画出与实际路线不符的剖面。
             var routeCoordinates: [CLLocationCoordinate2D] = []
             for index in 0..<(coordinates.count - 1) {
+                let start = GeoCoordinate.wgs84ToGCJ02(coordinates[index])
+                let end = GeoCoordinate.wgs84ToGCJ02(coordinates[index + 1])
                 let request = MKDirections.Request()
-                request.source = MKMapItem(placemark: MKPlacemark(coordinate: coordinates[index]))
-                request.destination = MKMapItem(placemark: MKPlacemark(coordinate: coordinates[index + 1]))
+                request.source = MKMapItem(placemark: MKPlacemark(coordinate: start))
+                request.destination = MKMapItem(placemark: MKPlacemark(coordinate: end))
                 request.transportType = .automobile
                 request.requestsAlternateRoutes = false
 
@@ -533,7 +532,7 @@ struct RouteDetailView: View {
 
                 let pointCount = directionsRoute.polyline.pointCount
                 var segmentCoordinates = [CLLocationCoordinate2D](
-                    repeating: coordinates[index],
+                    repeating: start,
                     count: pointCount
                 )
                 directionsRoute.polyline.getCoordinates(
@@ -548,7 +547,9 @@ struct RouteDetailView: View {
                 throw URLError(.cannotParseResponse)
             }
 
-            let sampled = sampleCoordinates(routeCoordinates, targetCount: 40)
+            let sampled = GeoCoordinate.wgs84Coordinates(
+                forMap: sampleCoordinates(routeCoordinates, targetCount: 40)
+            )
             let elevations = try await fetchElevations(for: sampled)
             guard elevations.count == sampled.count,
                   let low = elevations.min(),
@@ -760,6 +761,8 @@ struct RouteDetailView: View {
     }
 
     private func presentNavChoice() {
+        navChoice.clearPendingExternalMap()
+        pendingExternalMap = nil
         guard !routeCoordinatesUnavailable else {
             showRouteCoordinatesUnavailable = true
             return
@@ -769,10 +772,10 @@ struct RouteDetailView: View {
         navChoice.onWellway = { target in
             beginInAppRide(connectorTarget: target)
         }
-        navChoice.startLat = cps.first?.lat
-        navChoice.startLng = cps.first?.lng
-        navChoice.endLat = cps.last?.lat
-        navChoice.endLng = cps.last?.lng
+        navChoice.startLat = cps.first?.wgsLatLng?.lat
+        navChoice.startLng = cps.first?.wgsLatLng?.lng
+        navChoice.endLat = cps.last?.wgsLatLng?.lat
+        navChoice.endLng = cps.last?.wgsLatLng?.lng
         navChoice.currentLat = nil
         navChoice.currentLng = nil
         // 出发前若人不在起点/终点附近，定位完成后先让用户选择导航目标，
@@ -784,16 +787,14 @@ struct RouteDetailView: View {
 
     /// 导航至少需要起点与终点两枚坐标；缺失时明确拦截，避免进入一条 0 轨迹的骑行。
     private var routeCoordinatesUnavailable: Bool {
-        checkpoints.compactMap { checkpoint -> CLLocationCoordinate2D? in
-            guard let lat = checkpoint.lat, let lng = checkpoint.lng,
-                  lat != 0, lng != 0 else { return nil }
-            return CLLocationCoordinate2D(latitude: lat, longitude: lng)
-        }.count < 2
+        checkpoints.compactMap { $0.wgsCoordinate }.count < 2
     }
 
     private func beginInAppRide(connectorTarget: RideConnectorTarget? = nil) {
+        let externalMap = navChoice.takePendingExternalMap()
         let status = CLLocationManager().authorizationStatus
         guard status != .denied, status != .restricted else {
+            pendingExternalMap = nil
             showLocationRequired = true
             return
         }
@@ -805,10 +806,12 @@ struct RouteDetailView: View {
                 vehicleId: defaultVehicle?.id,
                 vehicleName: defaultVehicle?.name,
                 vehicleImageUrl: defaultVehicle?.imageUrl,
-                connectorTarget: connectorTarget
+                connectorTarget: connectorTarget,
+                externalMap: externalMap
             )
             return
         }
+        pendingExternalMap = externalMap
         showRiding = true
     }
 

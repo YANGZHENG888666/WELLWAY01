@@ -189,6 +189,7 @@
     .side-foot .who::before { content:''; position:absolute; left:5px; top:50%; margin-top:-3.5px; width:7px; height:7px; border-radius:50%; background:var(--td-success); box-shadow:0 0 0 3px var(--td-success-1); }
     .side-foot .btns { display:flex; gap:8px; }
     .side-foot .btns button { flex:1; }
+    .side-foot .ver { padding:0 4px; font-size:11px; color:var(--td-text-3); line-height:16px; }
 
     .main { flex:1; min-width:0; width:100%; max-width:1440px; margin:0 auto; padding:28px 36px 72px; }
     .toolbar { display:flex; justify-content:space-between; align-items:flex-end; gap:16px; margin-bottom:22px; flex-wrap:wrap; }
@@ -286,10 +287,12 @@
     @keyframes livePulse { 0% { box-shadow:0 0 0 0 rgba(43,164,113,.45); } 70% { box-shadow:0 0 0 6px rgba(43,164,113,0); } 100% { box-shadow:0 0 0 0 rgba(43,164,113,0); } }
 
     .dash-2 { display:grid; grid-template-columns:minmax(0,1.9fr) minmax(0,1fr); gap:16px; margin-bottom:16px; align-items:stretch; }
+    .dash-2-even { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-bottom:16px; align-items:stretch; }
     .dash-3 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; margin-bottom:16px; align-items:stretch; }
     @media (max-width:1180px) { .dash-2 { grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); } }
     @media (max-width:1000px) {
       .dash-2 { grid-template-columns:1fr; }
+      .dash-2-even { grid-template-columns:1fr; }
       .dash-3 { grid-template-columns:1fr 1fr; }
       .dash-3 > .panel:last-child { grid-column:span 2; }
     }
@@ -313,6 +316,15 @@
     .hm-foot { display:flex; align-items:center; justify-content:flex-end; gap:6px; font-size:11px; color:var(--td-text-3); }
     .hm-scale { display:flex; gap:3px; }
     .hm-scale i { width:10px; height:10px; border-radius:2px; }
+    .hm-top { margin-top:auto; padding-top:14px; display:flex; flex-direction:column; gap:7px; }
+    .hm-top-h { font-size:11.5px; color:var(--td-text-3); }
+    .hm-top-row { display:flex; align-items:center; gap:8px; font-size:12px; cursor:pointer; }
+    .hm-top-row:hover .nm { color:var(--td-brand); }
+    .hm-top-row .rk { width:15px; height:15px; border-radius:4px; background:var(--td-brand-1); color:var(--td-brand); font-size:10px; font-weight:600; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+    .hm-top-row .nm { width:82px; color:var(--td-text-2); white-space:nowrap; font-variant-numeric:tabular-nums; }
+    .hm-top-row .bar { flex:1; height:5px; border-radius:3px; background:var(--td-fill); overflow:hidden; }
+    .hm-top-row .bar i { display:block; height:100%; border-radius:3px; background:linear-gradient(90deg,#4E86F5,#0052D9); }
+    .hm-top-row b { font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; }
     @media (max-width:680px) { .hm-grid { grid-template-columns:30px repeat(24,minmax(0,1fr)); gap:2px; } }
 
     /* 环形分布 */
@@ -324,16 +336,6 @@
     .donut-legend .row .nm { flex:1; color:var(--td-text-2); white-space:nowrap; }
     .donut-legend .row b { font-weight:600; font-variant-numeric:tabular-nums; }
     .donut-legend .row .pc { color:var(--td-text-3); font-size:11.5px; width:36px; text-align:right; font-variant-numeric:tabular-nums; }
-
-    /* 难度堆叠 */
-    .stack-bar { display:flex; height:12px; border-radius:6px; overflow:hidden; background:#F2F3F5; margin:2px 0 16px; }
-    .stack-bar i { height:100%; transition:width .5s cubic-bezier(.2,.8,.2,1); }
-    .stack-list { display:flex; flex-direction:column; gap:10px; }
-    .stack-list .row { display:flex; align-items:center; gap:8px; font-size:12.5px; }
-    .stack-list .row i { width:8px; height:8px; border-radius:2px; flex-shrink:0; }
-    .stack-list .row .nm { flex:1; color:var(--td-text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .stack-list .row b { font-weight:600; font-variant-numeric:tabular-nums; }
-    .stack-list .row .pc { color:var(--td-text-3); font-size:11.5px; width:36px; text-align:right; font-variant-numeric:tabular-nums; }
 
     /* 资产概览 */
     .ov-list { display:flex; flex-direction:column; gap:1px; }
@@ -350,6 +352,75 @@
     .mini-stats span { font-size:11px; color:var(--td-text-3); }
     .mini-stats b { font-size:14px; font-weight:600; font-variant-numeric:tabular-nums; }
     .mini-empty { flex:1; display:flex; align-items:center; justify-content:center; min-height:120px; color:var(--td-text-3); font-size:13px; }
+
+    /* 仪表盘交互与明细 */
+    .kpi.clickable, .panel.clickable { cursor:pointer; }
+    .panel.clickable { transition:box-shadow .2s,transform .2s; }
+    .panel.clickable:hover { box-shadow:0 6px 20px rgba(0,0,0,.07); transform:translateY(-1px); }
+    .ph-right { display:flex; flex-direction:column; align-items:flex-end; gap:7px; flex-shrink:0; }
+    .dash-more { font-size:12px; color:var(--td-brand); white-space:nowrap; display:inline-flex; align-items:center; gap:2px; }
+    .dash-more::after { content:'›'; font-size:14px; line-height:1; }
+    .trend-bar { cursor:pointer; transition:opacity .15s; }
+    .trend-bar:hover { opacity:.76; }
+    .trend-hit { fill:transparent; cursor:pointer; }
+    .trend-hit:hover { fill:rgba(0,82,217,.055); }
+    .nu-bar { cursor:pointer; transition:opacity .15s; }
+    .nu-bar:hover { opacity:.76; }
+    .nu-hit { fill:transparent; cursor:pointer; }
+    .nu-hit:hover { fill:rgba(0,82,217,.055); }
+    .donut-wrap svg circle.seg { cursor:pointer; }
+    .hm-c { cursor:pointer; }
+    .donut-legend .row.click { cursor:pointer; border-radius:6px; padding:3px 4px; margin:-3px -4px; transition:background-color .15s; }
+    .donut-legend .row.click:hover { background:#F7F8FA; }
+    .rank-row.click { cursor:pointer; }
+    .ov-row.click { cursor:pointer; }
+    .ov-go { color:var(--td-text-3); font-size:16px; line-height:1; margin-left:2px; }
+    .ov-row.click:hover .ov-go { color:var(--td-brand); }
+
+    /* 数据明细弹层 */
+    #modal.dash-detail .box { max-width:880px; }
+    .dd-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; margin-bottom:16px; padding-bottom:14px; border-bottom:1px solid var(--td-split); }
+    .dd-head h3 { margin:0; font-size:18px; line-height:26px; }
+    .dd-head .dd-sub { font-size:12.5px; color:var(--td-text-3); margin-top:4px; line-height:18px; }
+    .dd-sum { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin-bottom:16px; }
+    .dd-sum > div { background:linear-gradient(180deg,#F8FAFF 0%,#F4F6FB 100%); border:1px solid #EEF1F7; border-radius:12px; padding:10px 12px; min-width:0; }
+    .dd-sum span { display:block; font-size:11.5px; color:var(--td-text-3); line-height:17px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .dd-sum b { display:block; font-size:19px; line-height:27px; font-weight:600; letter-spacing:-.01em; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .dd-sum b small { font-size:11.5px; font-weight:500; color:var(--td-text-2); margin-left:2px; letter-spacing:0; }
+    .dd-scroll { max-height:52vh; overflow:auto; margin:0 -6px; padding:0 6px; }
+    .dd-table { width:100%; border-collapse:collapse; font-size:12.5px; font-variant-numeric:tabular-nums; }
+    .dd-table th { position:sticky; top:0; z-index:1; background:#FAFAFA; color:var(--td-text-2); font-weight:500; text-align:right; padding:9px 10px; border-bottom:1px solid var(--td-split); white-space:nowrap; }
+    .dd-table th:first-child, .dd-table td:first-child { text-align:left; }
+    .dd-table td { padding:9px 10px; border-bottom:1px solid #F4F5F7; text-align:right; color:var(--td-text-1); white-space:nowrap; }
+    .dd-table tbody tr:hover { background:#F8FAFF; }
+    .dd-table tbody tr.sel { background:#EAF1FF; }
+    .dd-table tbody tr[onclick] { cursor:pointer; }
+    .dd-table .dd-day { text-align:left; display:flex; align-items:center; gap:8px; }
+    .dd-table .dd-day span { color:var(--td-text-3); font-size:11.5px; }
+    .dd-table .dd-strong { font-weight:600; }
+    .dd-table .up { color:var(--td-success); font-weight:600; }
+    .dd-table .down { color:var(--td-error); font-weight:600; }
+    .dd-table .flat { color:var(--td-text-3); }
+    .dd-track { width:92px; height:6px; border-radius:3px; background:#F0F2F5; display:inline-block; vertical-align:middle; overflow:hidden; }
+    .dd-track i { display:block; height:100%; border-radius:3px; background:linear-gradient(90deg,#5B8DEF,#0052D9); }
+    .dd-hourbars { display:grid; grid-template-columns:repeat(24,minmax(0,1fr)); gap:3px; align-items:end; height:88px; margin:2px 0 18px; }
+    .dd-hourbars div { display:flex; flex-direction:column; justify-content:flex-end; align-items:center; gap:2px; height:100%; }
+    .dd-hourbars i { display:block; width:100%; min-height:2px; border-radius:2px 2px 0 0; background:#D6E2FF; }
+    .dd-hourbars div.peak i { background:#0052D9; }
+    .dd-hourbars span { font-size:8.5px; color:var(--td-text-3); }
+    .dd-note { background:#F7F8FA; border-radius:10px; padding:10px 12px; font-size:12px; color:var(--td-text-2); line-height:19px; margin-bottom:14px; }
+    .dd-empty { padding:44px 0; text-align:center; color:var(--td-text-3); font-size:13px; }
+    .dd-foot { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:16px; padding-top:14px; border-top:1px solid var(--td-split); font-size:11.5px; color:var(--td-text-3); }
+    .dd-foot .actions { margin:0; }
+    .dd-tabs { display:inline-flex; background:var(--td-fill); border-radius:8px; padding:2px; gap:2px; }
+    .dd-tabs button { border:none; background:transparent; border-radius:6px; height:26px; padding:0 10px; font-size:12px; color:var(--td-text-2); cursor:pointer; }
+    .dd-tabs button.active { background:#fff; color:var(--td-brand); font-weight:500; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+    @media (max-width:720px) {
+      .dd-sum { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .dd-head { flex-direction:column; }
+      .dd-table th, .dd-table td { padding:8px 6px; }
+      .dd-track { display:none; }
+    }
 
     /* 快捷入口 */
     .qk-card { background:linear-gradient(160deg,#F2F6FF 0%,#EDF3FF 100%); border-color:#E0E9FF; padding:14px 14px 12px; display:flex; flex-direction:column; }
@@ -614,10 +685,11 @@
   <div id="app">
     <div class="shell">
       <aside class="sidebar">
-        <div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 560"><defs><style>.cls-1{fill:url(#g53);}.cls-2{fill:url(#g12);}</style><linearGradient id="g53" x1="450.23" y1="738.62" x2="450.23" y2="230.93" gradientTransform="matrix(0.87, 0.5, -0.5, 0.87, 190.13, -421.75)" gradientUnits="userSpaceOnUse"><stop offset="0"/><stop offset="0.34" stop-color="#030303"/><stop offset="0.59" stop-color="#0c0c0c"/><stop offset="0.8" stop-color="#1b1b1b"/><stop offset="0.99" stop-color="#313131"/><stop offset="1" stop-color="#333"/></linearGradient><linearGradient id="g12" x1="450" y1="739.08" x2="450" y2="457.16" gradientTransform="matrix(0.87, 0.5, -0.5, 0.87, 190.13, -421.75)" gradientUnits="userSpaceOnUse"><stop offset="0.2"/><stop offset="0.28" stop-color="#121212"/><stop offset="0.45" stop-color="#414141"/><stop offset="0.68" stop-color="#8d8d8d"/><stop offset="0.97" stop-color="#f4f4f4"/><stop offset="1" stop-color="#fff"/></linearGradient></defs><path class="cls-1" d="M11.12,286.38,438.59,4.14c17-11.23,39.55,1.78,38.33,22.14L446.23,537.5c-1.32,22-28.51,31.42-43.16,15-46.51-52.16-122.62-133.73-163.89-157.59-41.49-24-150.81-49.34-219.46-63.66C-1.83,326.76-7.24,298.5,11.12,286.38Z"/><path class="cls-2" d="M137.7,378.36l195.71-177.3c11-9.94,28.25,0,25.13,14.51L302.87,473.65a15.24,15.24,0,0,1-27.58,5.23c-15.5-23.28-36.69-52.42-50.43-60.36S175,406.68,146.94,404.86A15.24,15.24,0,0,1,137.7,378.36Z"/></svg><span class="brand-name">WELL WAY</span><span class="brand-tag">ADMIN</span></div>
+        <div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 560"><defs><style>.cls-1{fill:url(#g53);}.cls-2{fill:url(#g12);}</style><linearGradient id="g53" x1="450.23" y1="738.62" x2="450.23" y2="230.93" gradientTransform="matrix(0.87, 0.5, -0.5, 0.87, 190.13, -421.75)" gradientUnits="userSpaceOnUse"><stop offset="0"/><stop offset="0.34" stop-color="#030303"/><stop offset="0.59" stop-color="#0c0c0c"/><stop offset="0.8" stop-color="#1b1b1b"/><stop offset="0.99" stop-color="#313131"/><stop offset="1" stop-color="#333"/></linearGradient><linearGradient id="g12" x1="450" y1="739.08" x2="450" y2="457.16" gradientTransform="matrix(0.87, 0.5, -0.5, 0.87, 190.13, -421.75)" gradientUnits="userSpaceOnUse"><stop offset="0.2"/><stop offset="0.28" stop-color="#121212"/><stop offset="0.45" stop-color="#414141"/><stop offset="0.68" stop-color="#8d8d8d"/><stop offset="0.97" stop-color="#f4f4f4"/><stop offset="1" stop-color="#fff"/></linearGradient></defs><path class="cls-1" d="M11.12,286.38,438.59,4.14c17-11.23,39.55,1.78,38.33,22.14L446.23,537.5c-1.32,22-28.51,31.42-43.16,15-46.51-52.16-122.62-133.73-163.89-157.59-41.49-24-150.81-49.34-219.46-63.66C-1.83,326.76-7.24,298.5,11.12,286.38Z"/><path class="cls-2" d="M137.7,378.36l195.71-177.3c11-9.94,28.25,0,25.13,14.51L302.87,473.65a15.24,15.24,0,0,1-27.58,5.23c-15.5-23.28-36.69-52.42-50.43-60.36S175,406.68,146.94,404.86A15.24,15.24,0,0,1,137.7,378.36Z"/></svg><span class="brand-name">WELL WAY</span><span class="brand-tag">管理端</span></div>
         <div id="nav"></div>
         <div class="side-foot">
           <div class="who" id="whoami"></div>
+          <div class="ver">后台版本 · 2026-12-11</div>
           <div class="btns">
             <button class="btn-ghost btn-sm" onclick="openPwModal()">改密</button>
             <button class="btn-ghost btn-sm" onclick="logout()">退出</button>
@@ -714,13 +786,31 @@
       users: '<svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
       activity: '<svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>',
       star: '<svg viewBox="0 0 24 24"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg>',
+      rules: '<svg viewBox="0 0 24 24"><path d="M12 2l8 3.5v6.2c0 5-3.4 8.5-8 10.3-4.6-1.8-8-5.3-8-10.3V5.5z"/><path d="M8.5 10h7"/><path d="M8.5 14h4.5"/></svg>',
     };
 
     const TABLES = {
+      rides: { label: '骑行记录', table: 'ride_records', readonly: true, readonlyNote: '骑行数据由 App 自动记录，不可修改', order: 'started_at', orderDesc: true, cols: [
+        { k: 'user_id', l: '用户', type: 'select', ref: 'profiles', refLabel: 'nickname' },
+        { k: 'route_id', l: '路线', type: 'select', ref: 'routes', refLabel: 'name' },
+        { k: 'started_at', l: '开始时间', format: 'datetime' },
+        { k: 'ended_at', l: '结束时间', format: 'datetime' },
+        { k: 'distance_m', l: '里程', format: 'km' },
+        { k: 'duration_s', l: '骑行时长', format: 'duration' },
+        { k: 'avg_speed_kmh', l: '平均速度', format: 'speed' },
+        { k: 'max_speed_kmh', l: '最高速度', format: 'speed' },
+        { k: 'elevation_gain_m', l: '累计爬升', format: 'meter' },
+        { k: 'status', l: '状态', valueLabels: { completed: '已完成', abandoned: '已中止' } },
+      ]},
+      user_badges: { label: '徽章发放', table: 'user_badges', readonly: true, readonlyNote: '徽章由系统按规则自动发放，不可修改', order: 'earned_at', orderDesc: true, cols: [
+        { k: 'user_id', l: '用户', type: 'select', ref: 'profiles', refLabel: 'nickname' },
+        { k: 'badge_id', l: '徽章', type: 'select', ref: 'badges', refLabel: 'name' },
+        { k: 'earned_at', l: '获得时间', format: 'datetime' },
+      ]},
       brands: { label: '品牌', icon: NICON.brands, order: 'sort', cols: [
         { k: 'name', l: '名称', req: true, g: 'base' },
         { k: 'name_en', l: '英文名', g: 'base' },
-        { k: 'logo_url', l: 'Logo 图片', type: 'image', bucket: 'catalog-images', dir: 'brands', transparent: true, g: 'media' },
+        { k: 'logo_url', l: '品牌标志图片', type: 'image', bucket: 'catalog-images', dir: 'brands', transparent: true, g: 'media' },
         { k: 'sort', l: '排序', type: 'number', hint: '数字越小越靠前', g: 'display' },
         { k: 'is_hot', l: '热门品牌', type: 'bool', g: 'display' },
         { k: 'is_active', l: '启用', type: 'bool', g: 'display' },
@@ -749,7 +839,6 @@
         { k: 'end_name', l: '终点', g: 'base' },
         { k: 'distance_m', l: '里程(米)', type: 'number', g: 'detail' },
         { k: 'elevation_m', l: '爬升(米)', type: 'number', g: 'detail' },
-        { k: 'difficulty', l: '难度', type: 'select', options: ['简单','中等','困难'], g: 'detail' },
         { k: 'duration_min', l: '耗时(分钟)', type: 'number', g: 'detail' },
         { k: 'is_active', l: '启用', type: 'bool', g: 'display' },
       ]},
@@ -768,20 +857,68 @@
         { k: 'condition_desc', l: '获得条件', g: 'detail' },
         { k: 'seq', l: '排序', type: 'number', g: 'display' },
       ]},
+      moto_rules: { label: '城市限行规则', table: 'moto_rules', pk: 'city_code', icon: NICON.rules, order: 'city_code', cols: [
+        { k: 'city_code', l: '行政区划代码', req: true, g: 'base', hint: '如 110100（北京市）' },
+        { k: 'city_name', l: '城市', req: true, g: 'base' },
+        { k: 'province', l: '省份', g: 'base' },
+        { k: 'rule_text', l: '限行规则摘要', type: 'textarea', g: 'detail', hint: '纯文字，可换行；建议按 1）2）分条录入交管公告原文摘要' },
+        { k: 'source_url', l: '来源链接', g: 'detail', hint: '交管官网 / 政府公告地址' },
+        { k: 'effective_from', l: '生效日期', type: 'date', g: 'detail' },
+        { k: 'verified', l: '已人工核对', type: 'bool', g: 'display', hint: '未核对的条目 App 会提示「待核对」' },
+        { k: 'verified_by', l: '核对人', g: 'display' },
+        { k: 'updated_at', l: '更新时间', format: 'datetime', readonly: true, g: 'display' },
+      ]},
+      vehicles: { label: '用户车辆', table: 'vehicles', readonly: true, readonlyNote: '用户车库数据由 App 维护，后台仅可查看', icon: NICON.models, order: 'created_at', orderDesc: true, cols: [
+        { k: 'user_id', l: '用户', type: 'select', ref: 'profiles', refLabel: 'nickname' },
+        { k: 'brand_id', l: '品牌', type: 'select', ref: 'brands', refLabel: 'name' },
+        { k: 'model_id', l: '车型', type: 'select', ref: 'models', refLabel: 'name' },
+        { k: 'nickname', l: '车辆昵称' },
+        { k: 'color', l: '颜色' },
+        { k: 'is_default', l: '默认车辆' },
+        { k: 'created_at', l: '添加时间', format: 'datetime' },
+      ]},
+      route_favorites: { label: '路线收藏', table: 'route_favorites', readonly: true, readonlyNote: '收藏关系由用户在 App 内产生，后台仅可查看', icon: NICON.star, order: 'created_at', orderDesc: true, cols: [
+        { k: 'user_id', l: '用户', type: 'select', ref: 'profiles', refLabel: 'nickname' },
+        { k: 'route_id', l: '路线', type: 'select', ref: 'routes', refLabel: 'name' },
+        { k: 'created_at', l: '收藏时间', format: 'datetime' },
+      ]},
+      ride_checkins: { label: '打卡记录', table: 'ride_checkins', readonly: true, readonlyNote: '打卡明细由骑行轨迹自动判定，后台仅可查看', icon: NICON.checkpoints, order: 'checked_at', orderDesc: true, cols: [
+        { k: 'user_id', l: '用户', type: 'select', ref: 'profiles', refLabel: 'nickname' },
+        { k: 'checkpoint_id', l: '打卡点', type: 'select', ref: 'checkpoints', refLabel: 'name' },
+        { k: 'ride_id', l: '骑行记录编号', hint: '与「骑行记录」中的记录编号对应' },
+        { k: 'checked_at', l: '打卡时间', format: 'datetime' },
+      ]},
+      trip_plans: { label: '行程计划', table: 'trip_plans', readonly: true, readonlyNote: '出发行程由 App 自动生成与结束，后台仅可查看', icon: NICON.routes, order: 'created_at', orderDesc: true, cols: [
+        { k: 'user_id', l: '用户', type: 'select', ref: 'profiles', refLabel: 'nickname' },
+        { k: 'status', l: '状态', valueLabels: { planned: '计划中', riding: '骑行中', finished: '已完成', canceled: '已取消' } },
+        { k: 'dest_name', l: '目的地' },
+        { k: 'dest_lat', l: '目的地纬度', format: 'coord' },
+        { k: 'dest_lon', l: '目的地经度', format: 'coord' },
+        { k: 'created_at', l: '创建时间', format: 'datetime' },
+        { k: 'started_at', l: '出发时间', format: 'datetime' },
+        { k: 'ended_at', l: '结束时间', format: 'datetime' },
+      ]},
     };
 
     // 列表列：只展示管理时真正要看的字段，图片等长字段留在编辑弹窗里
     const LIST_COLS = {
+      rides: ['user_id','route_id','started_at','distance_m','duration_s','avg_speed_kmh','status'],
+      user_badges: ['user_id','badge_id','earned_at'],
       models: ['brand_id','name','series','model_type','displacement_cc','price_min','price_max','is_active'],
-      routes: ['name','city','start_name','end_name','distance_m','elevation_m','difficulty','duration_min','is_active'],
+      routes: ['name','city','start_name','end_name','distance_m','elevation_m','duration_min','is_active'],
       checkpoints: ['route_id','name','seq','lat','lng','radius_m'],
+      moto_rules: ['city_code','city_name','province','verified','effective_from','updated_at'],
+      vehicles: ['user_id','brand_id','model_id','nickname','color','is_default','created_at'],
+      route_favorites: ['user_id','route_id','created_at'],
+      ride_checkins: ['user_id','checkpoint_id','ride_id','checked_at'],
+      trip_plans: ['user_id','status','dest_name','created_at','started_at','ended_at'],
     };
 
     // 内容管理一级入口：每个入口内部再按维度组织，避免平铺表格造成混乱
     const MGMT = {
-      catalog: { label: '车型管理', icon: NICON.models, defaultTab: 'models', tabs: [
-        { key: 'models', label: '车型', table: 'models' },
+      catalog: { label: '品牌与车型', icon: NICON.brands, defaultTab: 'brands', tabs: [
         { key: 'brands', label: '品牌', table: 'brands' },
+        { key: 'models', label: '车型', table: 'models' },
       ]},
       routes: { label: '路线管理', icon: NICON.routes, table: 'routes' },
       checkpoints: { label: '打卡点管理', icon: NICON.checkpoints, table: 'checkpoints' },
@@ -800,12 +937,19 @@
       { key: 'logs', label: '操作日志', icon: NICON.logs, group: '概览' },
       { key: 'feedback', label: '用户反馈', icon: NICON.feedback, group: '概览' },
       { key: 'incidents', label: '事故记录', icon: NICON.incidents, group: '概览' },
+      { key: 'rides', label: '骑行记录', icon: NICON.activity, group: '运营' },
+      { key: 'user_badges', label: '徽章发放', icon: NICON.badges, group: '运营' },
+      { key: 'vehicles', label: '用户车辆', icon: NICON.models, group: '运营' },
+      { key: 'route_favorites', label: '路线收藏', icon: NICON.star, group: '运营' },
+      { key: 'ride_checkins', label: '打卡记录', icon: NICON.checkpoints, group: '运营' },
+      { key: 'trip_plans', label: '行程计划', icon: NICON.routes, group: '运营' },
+      { key: 'moto_rules', label: '城市限行规则', icon: NICON.rules, group: '运营' },
       { key: 'assets', label: '素材库', icon: NICON.assets, group: '内容' },
-      { key: 'admins', label: '管理员', icon: NICON.admins, group: '系统' },
+      { key: 'admins', label: '用户与管理员', icon: NICON.admins, group: '系统' },
     ];
 
     let current = 'dashboard';
-    const mgmtState = { area: 'catalog', tab: 'models', brandId: null, routeId: null };
+    const mgmtState = { area: 'catalog', tab: 'brands', brandId: null, routeId: null };
     let currentRows = [];
     let currentFiltered = [];
     let page = 1;
@@ -817,6 +961,37 @@
     // ============ 通用工具 ============
     function esc(s) {
       return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    // 将 Supabase/PostgREST 的英文错误统一转成中文，未知错误不直接暴露英文
+    const ERR_CN = [
+      [/invalid login credentials/i, '邮箱或密码不正确'],
+      [/email not confirmed/i, '邮箱尚未验证，请先查收验证邮件'],
+      [/user already registered/i, '该邮箱已注册，请直接登录'],
+      [/password should be at least/i, '密码长度不足，至少需要 6 位'],
+      [/jwt expired|invalid jwt/i, '登录已过期，请重新登录'],
+      [/new row violates row-level security policy/i, '没有操作权限（数据权限校验未通过）'],
+      [/permission denied/i, '没有操作权限'],
+      [/duplicate key value violates unique constraint/i, '数据重复，请检查是否已存在相同记录'],
+      [/violates foreign key constraint/i, '关联数据不存在或已被删除，请刷新后重试'],
+      [/relation .* does not exist/i, '数据表不存在，请先执行对应的数据库迁移'],
+      [/function .* does not exist/i, '后台接口尚未部署，请先执行对应的数据库迁移'],
+      [/bucket not found/i, '素材目录不存在，请检查存储桶配置'],
+      [/the resource already exists/i, '同名文件已存在，请换一个文件名'],
+      [/payload too large|exceeded the maximum allowed size/i, '文件过大，请压缩后重新上传'],
+      [/invalid api key/i, '接口密钥无效，请联系技术维护'],
+      [/rate limit|too many requests/i, '操作过于频繁，请稍后再试'],
+      [/failed to fetch|networkerror|network request failed/i, '网络异常，请检查网络后重试'],
+      [/timeout|timed out/i, '请求超时，请稍后重试'],
+    ];
+    function cnErr(e) {
+      const msg = String(e?.message || e || '').trim();
+      for (const [re, cn] of ERR_CN) if (re.test(msg)) return cn;
+      if (/[\u4e00-\u9fa5]/.test(msg)) return msg;
+      console.warn('[后台] 未翻译的服务端错误：', msg);
+      return '操作失败，请稍后重试';
+    }
+    function jsArg(v) {
+      return "'" + String(v ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
     }
     function toast(msg, type) {
       const el = document.getElementById('toast');
@@ -832,6 +1007,32 @@
       if (typeof v === 'string' && v.length > 28) return v.slice(0, 28) + '…';
       return v;
     }
+    // 配置键与数据库表名可能不同（如 rides → ride_records）
+    function tableName() {
+      return TABLES[current]?.table || current;
+    }
+    function fmtCell(col, v) {
+      if (v === null || v === undefined || v === '') return '<span style="color:var(--td-text-3)">—</span>';
+      if (col.valueLabels && col.valueLabels[v]) {
+        const good = v === 'completed' || v === 'finished' || v === 'riding' || v === 'planned';
+        return `<span class="tag ${good ? 'on' : 'off'}">${esc(col.valueLabels[v])}</span>`;
+      }
+      if (col.format === 'datetime') {
+        const d = new Date(v);
+        return Number.isNaN(d.getTime()) ? esc(v) : d.toLocaleString('zh-CN', { hour12: false });
+      }
+      if (col.format === 'date') return esc(String(v).slice(0, 10));
+      if (col.format === 'coord') return Number(v).toFixed(6);
+      if (col.format === 'km') return (Number(v) / 1000).toFixed(1) + ' km';
+      if (col.format === 'duration') {
+        const mins = Math.round(Number(v) / 60);
+        if (mins >= 60) return `${Math.floor(mins / 60)} 小时 ${mins % 60} 分钟`;
+        return `${mins} 分钟`;
+      }
+      if (col.format === 'speed') return Number(v).toFixed(1) + ' km/h';
+      if (col.format === 'meter') return Math.round(Number(v)) + ' m';
+      return fmt(v);
+    }
     function shortVal(v) {
       if (v === null || v === undefined) return '空';
       if (typeof v === 'boolean') return v ? '是' : '否';
@@ -846,7 +1047,7 @@
       const err = document.getElementById('loginErr');
       err.textContent = '';
       const { error } = await supabase.auth.signInWithPassword({ email, password: pass });
-      if (error) { err.textContent = error.message; return; }
+      if (error) { err.textContent = cnErr(error); return; }
       await checkAdmin();
     };
     window.logout = async () => { await supabase.auth.signOut(); location.reload(); };
@@ -867,7 +1068,7 @@
       if (p1.length < 8) { err.textContent = '密码至少 8 位'; return; }
       if (p1 !== p2) { err.textContent = '两次输入的密码不一致'; return; }
       const { error } = await supabase.auth.updateUser({ password: p1 });
-      if (error) { err.textContent = error.message; return; }
+      if (error) { err.textContent = cnErr(error); return; }
       closePwModal();
       toast('密码已修改，请重新登录', 'ok');
       await supabase.auth.signOut();
@@ -887,7 +1088,7 @@
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { err.textContent = '请输入有效的邮箱'; return; }
       const redirectTo = location.origin + location.pathname;
       const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
-      if (error) { err.textContent = error.message; return; }
+      if (error) { err.textContent = cnErr(error); return; }
       closeForgotModal();
       toast('重置邮件已发送，请到 ' + email + ' 查收');
     };
@@ -899,7 +1100,7 @@
       if (p1.length < 8) { err.textContent = '密码至少 8 位'; return; }
       if (p1 !== p2) { err.textContent = '两次输入的密码不一致'; return; }
       const { error } = await supabase.auth.updateUser({ password: p1 });
-      if (error) { err.textContent = error.message; return; }
+      if (error) { err.textContent = cnErr(error); return; }
       toast('密码已重置，请重新登录', 'ok');
       await supabase.auth.signOut();
       location.href = location.origin + location.pathname;
@@ -913,11 +1114,13 @@
     function renderNav() {
       const overview = MODULES.filter(m => m.group === '概览').map(m => navItem(m.key, m.icon, m.label)).join('');
       const system = MODULES.filter(m => m.group === '系统').map(m => navItem(m.key, m.icon, m.label)).join('');
+      const operations = MODULES.filter(m => m.group === '运营').map(m => navItem(m.key, m.icon, m.label)).join('');
       const contentModules = MODULES.filter(m => m.group === '内容').map(m => navItem(m.key, m.icon, m.label)).join('');
       const content = Object.entries(MGMT).map(([k, m]) => navItem(k, m.icon, m.label)).join('');
       const html = `
         <div class="nav-group">概览</div>${overview}
         <div class="nav-group">内容管理</div>${content}${contentModules}
+        <div class="nav-group">运营</div>${operations}
         <div class="nav-group">系统</div>${system}`;
       document.getElementById('nav').innerHTML = html;
       const active = navKey();
@@ -966,13 +1169,7 @@
       const sub = document.getElementById('subbar'); if (sub) sub.innerHTML = '';
       const mod = MODULES.find(m => m.key === key);
       document.getElementById('tabEyebrow').textContent = mod ? mod.group : '';
-      document.getElementById('tabTitle').textContent =
-        key === 'dashboard' ? '数据监测'
-        : key === 'assets' ? '素材库'
-        : key === 'logs' ? '操作日志'
-        : key === 'feedback' ? '用户反馈'
-        : key === 'incidents' ? '事故记录'
-        : key === 'admins' ? '管理员' : '';
+      document.getElementById('tabTitle').textContent = mod ? mod.label : '';
       if (key === 'dashboard') { await loadDashboard(); return; }
       if (key === 'assets') { await loadAssets(); return; }
       if (key === 'logs') { await loadLogs(); return; }
@@ -984,10 +1181,29 @@
     };
 
     // ============ 素材库 ============
+    // 桶名/目录名只在 Storage API 中使用，界面一律显示中文
+    const BUCKET_LABELS = {
+      'catalog-images': '品牌 · 车型 · 徽章素材',
+      'route-images': '路线封面 · 路线图素材',
+      'avatars': '用户头像素材',
+    };
+    const DIR_LABELS = {
+      brands: '品牌',
+      models: '车型',
+      badges: '徽章',
+      routes: '路线',
+      covers: '封面',
+      maps: '路线图',
+    };
+    function bucketLabel(id) { return BUCKET_LABELS[id] || '图片素材'; }
+    function dirLabel(d) {
+      if (!d) return '根目录';
+      return d.split('/').map(p => DIR_LABELS[p] || '其他素材').join(' / ');
+    }
     const ASSET_BUCKETS = [
-      { id: 'catalog-images', label: 'catalog-images · 品牌 / 车型 / 徽章', dirs: ['', 'brands', 'models', 'badges'] },
-      { id: 'route-images', label: 'route-images · 路线封面 / 路线图', dirs: ['', 'routes', 'routes/covers', 'routes/maps'] },
-      { id: 'avatars', label: 'avatars · 用户头像', dirs: [''] },
+      { id: 'catalog-images', label: bucketLabel('catalog-images'), dirs: ['', 'brands', 'models', 'badges'] },
+      { id: 'route-images', label: bucketLabel('route-images'), dirs: ['', 'routes', 'routes/covers', 'routes/maps'] },
+      { id: 'avatars', label: bucketLabel('avatars'), dirs: [''] },
     ];
     const IMG_RE = /\.(png|jpe?g|webp|gif|svg|avif)$/i;
     const FOLDER_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
@@ -995,7 +1211,6 @@
     let assetPickState = { k: null, bucket: 'catalog-images', dir: '', search: '', files: [], folders: [] };
 
     function assetBucketDef(id) { return ASSET_BUCKETS.find(b => b.id === id) || ASSET_BUCKETS[0]; }
-    function dirLabel(d) { return d ? d.split('/').pop() : '根目录'; }
 
     window.loadAssets = async () => {
       document.getElementById('tools').innerHTML = '<button class="btn-primary btn-sm" onclick="assetTriggerUpload()">上传图片</button>';
@@ -1004,7 +1219,7 @@
         <div class="card asset-hero">
           <div>
             <div class="title">图片素材库</div>
-            <div class="sub">统一管理品牌 Logo、车型图、路线封面与徽章。<br>上传后自动压缩并生成可直接引用的链接。</div>
+            <div class="sub">统一管理品牌标志、车型图、路线封面与徽章。<br>上传后自动压缩并生成可直接引用的链接。</div>
           </div>
           <div class="asset-upload" id="assetDrop">
             <div class="big">拖拽图片到这里，或点击选择</div>
@@ -1076,7 +1291,7 @@
         .list(assetState.dir, { limit: 1000, sortBy: { column: 'name', order: 'asc' } });
       if (error) {
         status.className = 'asset-status bad';
-        status.textContent = '读取失败：' + error.message;
+        status.textContent = '读取失败：' + cnErr(error);
         grid.innerHTML = '';
         if (foldersBox) { foldersBox.style.display = 'none'; foldersBox.innerHTML = ''; }
         return;
@@ -1097,13 +1312,13 @@
       if (!el) return;
       const parts = assetState.dir ? assetState.dir.split('/') : [];
       let acc = '';
-      let html = `<button onclick="assetGo('')">${esc(assetState.bucket)}</button>`;
+      let html = `<button onclick="assetGo('')">${esc(bucketLabel(assetState.bucket))}</button>`;
       parts.forEach(p => {
         acc = acc ? acc + '/' + p : p;
-        html += `<span class="sep">/</span><button onclick="assetGo('${acc.replace(/'/g, "\\'")}')">${esc(p)}</button>`;
+        html += `<span class="sep">/</span><button onclick="assetGo('${acc.replace(/'/g, "\\'")}')">${esc(dirLabel(p))}</button>`;
       });
       el.innerHTML = html;
-      el.title = assetState.bucket + '/' + assetState.dir;
+      el.title = bucketLabel(assetState.bucket) + (assetState.dir ? ' / ' + dirLabel(assetState.dir) : '');
     }
 
     function renderAssetFolders() {
@@ -1113,7 +1328,7 @@
       if (!items.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
       box.style.display = '';
       box.innerHTML = items.map((f, i) => `<div class="asset-folder" onclick="assetGoChild(${i})">
-        <span class="ico">${FOLDER_ICON}</span><span class="nm">${esc(f.name)}</span><span class="arrow">›</span></div>`).join('');
+        <span class="ico">${FOLDER_ICON}</span><span class="nm">${esc(dirLabel(f.name))}</span><span class="arrow">›</span></div>`).join('');
     }
 
     function renderAssetFiles() {
@@ -1163,7 +1378,7 @@
       const f = assetState.files[i]; if (!f) return;
       if (!confirm(`删除「${f.name}」？\n删除后已引用该图片的位置会失效，且不可恢复。`)) return;
       const { error } = await supabase.storage.from(assetState.bucket).remove([joinPath(assetState.dir, f.name)]);
-      if (error) { toast('删除失败：' + error.message, 'bad'); return; }
+      if (error) { toast('删除失败：' + cnErr(error), 'bad'); return; }
       toast('已删除', 'ok');
       await renderAssets();
     };
@@ -1242,11 +1457,11 @@
       const path = document.getElementById('assetpickPath');
       const foldersBox = document.getElementById('assetpickFolders');
       if (!grid) return;
-      path.textContent = assetPickState.bucket + ' / ' + (assetPickState.dir || '根目录');
+      path.textContent = bucketLabel(assetPickState.bucket) + ' / ' + (assetPickState.dir ? dirLabel(assetPickState.dir) : '根目录');
       grid.innerHTML = '<div class="asset-empty">读取中…</div>';
       const { data, error } = await supabase.storage.from(assetPickState.bucket)
         .list(assetPickState.dir, { limit: 1000, sortBy: { column: 'name', order: 'asc' } });
-      if (error) { grid.innerHTML = `<div class="asset-empty">读取失败：${esc(error.message)}</div>`; return; }
+      if (error) { grid.innerHTML = `<div class="asset-empty">读取失败：${esc(cnErr(error))}</div>`; return; }
       const all = (data || []).filter(x => x.name !== '.emptyFolderPlaceholder');
       assetPickState.folders = all.filter(x => !x.id);
       assetPickState.files = all.filter(x => !!x.id)
@@ -1255,7 +1470,7 @@
         if (assetPickState.folders.length) {
           foldersBox.style.display = '';
           foldersBox.innerHTML = assetPickState.folders.map((f, i) => `<div class="asset-folder" onclick="assetPickGoChild(${i})">
-            <span class="ico">${FOLDER_ICON}</span><span class="nm">${esc(f.name)}</span><span class="arrow">›</span></div>`).join('');
+            <span class="ico">${FOLDER_ICON}</span><span class="nm">${esc(dirLabel(f.name))}</span><span class="arrow">›</span></div>`).join('');
         } else {
           foldersBox.style.display = 'none';
           foldersBox.innerHTML = '';
@@ -1310,7 +1525,7 @@
       (routeRes.data || []).forEach(r => { routeNames[String(r.id)] = r.name; });
       const view = document.getElementById('view');
       if (error || !data) {
-        view.innerHTML = `<div class="notice">⚠️ 数据监测暂不可用（${esc(error?.message || '无数据')}）。<br>请先在 Supabase SQL Editor 执行后台升级脚本：<code>backend/supabase/migrations/0029_admin_dashboard_rich.sql</code></div>`;
+        view.innerHTML = `<div class="notice">⚠️ 数据监测暂不可用（${esc(cnErr(error))}）。<br>请先在数据库控制台执行后台升级脚本：<code>backend/supabase/migrations/0029_admin_dashboard_rich.sql</code></div>`;
         return;
       }
 
@@ -1328,20 +1543,20 @@
       /* ---------- KPI ---------- */
       const cards = [
         { cls: '', l: '累计骑行', num: fmt(d.rides_total), unit: '次', ico: NICON.activity,
-          ex: `今日 ${fmt(d.rides_today)} 次 · 近 7 日 ${fmt(d.rides_7d_total)} 次` },
+          ex: `今日 ${fmt(d.rides_today)} 次 · 近 7 日 ${fmt(d.rides_7d_total)} 次`, go: 'dashTrendDetail()' },
         { cls: '', l: '累计里程', num: kmStr(d.distance_total_m), unit: 'km', ico: NICON.routes,
-          ex: `近 30 日 ${kmStr(d.distance_30d_m)} km · 均次 ${kmStr(d.avg_distance_m)} km` },
+          ex: `近 30 日 ${kmStr(d.distance_30d_m)} km · 均次 ${kmStr(d.avg_distance_m)} km`, go: 'dashTrendDetail()' },
         { cls: '', l: '累计时长', num: (N(d.duration_total_s) / 3600).toFixed(1), unit: '小时', ico: NICON.logs,
-          ex: `均次 ${Math.round(N(d.avg_duration_s) / 60)} 分 · 均速 ${N(d.avg_speed_kmh)} km/h` },
+          ex: `均次 ${Math.round(N(d.avg_duration_s) / 60)} 分 · 均速 ${N(d.avg_speed_kmh)} km/h`, go: 'dashTrendDetail()' },
         { cls: 'live', l: '实时在骑', num: fmt(d.active_riders), unit: '人', ico: NICON.checkpoints,
-          ex: `<span class="live-dot"></span>10 分钟内有轨迹上报` },
+          ex: `<span class="live-dot"></span>10 分钟内有轨迹上报`, go: 'dashLiveDetail()' },
         { cls: '', l: '注册用户', num: fmt(d.users_total), unit: '人', ico: NICON.users,
-          ex: `今日 +${fmt(d.users_today)} · 近 30 日 +${fmt(d.users_30d)}` },
+          ex: `今日 +${fmt(d.users_today)} · 近 30 日 +${fmt(d.users_30d)}`, go: 'dashUserDetail()' },
         { cls: '', l: '路线收藏', num: fmt(d.favorites_total), unit: '次', ico: NICON.star,
-          ex: `打卡 ${fmt(d.checkins_total)} 次 · 徽章 ${fmt(d.badges_earned)} 枚` },
+          ex: `打卡 ${fmt(d.checkins_total)} 次 · 徽章 ${fmt(d.badges_earned)} 枚`, go: 'dashAssetDetail(3)' },
       ];
       const kpiHtml = cards.map(c => `
-        <div class="kpi card ${c.cls}">
+        <div class="kpi card clickable ${c.cls}" onclick="${c.go}" title="点击查看明细">
           <div class="k-top"><span class="k-lbl">${c.l}</span><span class="k-ico">${c.ico}</span></div>
           <div class="k-num">${c.num}<small>${c.unit}</small></div>
           <div class="k-extra">${String(c.ex).split(' · ').map(t => `<span>${t}</span>`).join('')}</div>
@@ -1380,13 +1595,15 @@
           const h = (N(x.cnt) / maxC) * ih;
           if (h <= 0) return '';
           const bx = px(i) - bw / 2;
-          return `<g><title>${esc(x.day)} · ${N(x.cnt)} 次 · ${kmStr(x.distance_m)} km</title><rect x="${bx.toFixed(1)}" y="${(baseY - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, h).toFixed(1)}" rx="${Math.min(3, bw / 2).toFixed(1)}" fill="url(#gTrend)"/></g>`;
+          return `<rect class="trend-bar" x="${bx.toFixed(1)}" y="${(baseY - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, h).toFixed(1)}" rx="${Math.min(3, bw / 2).toFixed(1)}" fill="url(#gTrend)" onclick="dashDayDetail('trend',${i})"><title>${esc(x.day)} · ${N(x.cnt)} 次 · ${kmStr(x.distance_m)} km，点击查看明细</title></rect>`;
         }).join('');
+        const hits = trend.map((x, i) =>
+          `<rect class="trend-hit" x="${(TL + step * i).toFixed(1)}" y="${TT}" width="${step.toFixed(1)}" height="${ih}" onclick="dashDayDetail('trend',${i})"><title>${esc(x.day)} · ${N(x.cnt)} 次 · ${kmStr(x.distance_m)} km，点击查看明细</title></rect>`).join('');
         const dots = pts.map((p, i) => (i % 3 === 0 || i === pts.length - 1)
           ? `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="1.8" fill="#fff" stroke="#2BA471" stroke-width="1.4"><title>${esc(trend[i].day)} · ${kmStr(trend[i].distance_m)} km</title></circle>`
           : '').join('');
-        const xl = trend.map((x, i) => (i % 5 === 0 || i === trend.length - 1)
-          ? `<text x="${px(i).toFixed(1)}" y="${TH - 8}" text-anchor="middle" font-size="10" fill="rgba(0,0,0,.42)">${esc(x.day)}</text>`
+        const xl = trend.map((x, i) => (i % 3 === 0 || i === trend.length - 1)
+          ? `<text x="${px(i).toFixed(1)}" y="${TH - 8}" text-anchor="middle" font-size="9.5" fill="rgba(0,0,0,.42)">${esc(x.day)}</text>`
           : '').join('');
         trendSvg = `<div class="chart-box"><svg viewBox="0 0 ${TW} ${TH}" role="img" aria-label="近 30 日骑行趋势">
           <defs>
@@ -1397,7 +1614,7 @@
           <path d="${area}" fill="url(#gArea)"/>
           ${bars}
           <path d="${line}" fill="none" stroke="#2BA471" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-          ${dots}${xl}
+          ${dots}${hits}${xl}
         </svg></div>`;
       }
 
@@ -1421,7 +1638,7 @@
           const v = row.cells[h] || 0;
           const alpha = v ? (0.14 + 0.8 * (v / Math.max(1, heatMax))) : 0;
           const bg = v ? `rgba(0,82,217,${alpha.toFixed(2)})` : '#F4F5F7';
-          cells += `<div class="hm-c" style="background:${bg}" title="${esc(day)} ${h}:00 · ${v} 次"></div>`;
+          cells += `<div class="hm-c" style="background:${bg}" title="${esc(day)} ${h}:00 · ${v} 次，点击查看明细" onclick="dashHeatDetail('${jsArg(day).slice(1, -1)}',${h})"></div>`;
         }
         return `<div class="hm-d">周${WEEK[row.dow - 1] || ''}</div>${cells}`;
       }).join('');
@@ -1429,6 +1646,17 @@
         `<div class="hm-h">${h % 3 === 0 ? h : ''}</div>`).join('');
       const heatScale = [0.08, 0.26, 0.46, 0.66, 0.9].map(a =>
         `<i style="background:rgba(0,82,217,${a})"></i>`).join('');
+      const hmSlots = [];
+      heatDays.forEach(day => {
+        const row = heatMap[day];
+        for (let h = 0; h < 24; h++) {
+          const v = N(row.cells[h]);
+          if (v > 0) hmSlots.push({ day, dow: N(row.dow), h, v });
+        }
+      });
+      hmSlots.sort((a, b) => b.v - a.v);
+      const heatTop = hmSlots.slice(0, 3);
+      const heatTopMax = heatTop.length ? heatTop[0].v : 0;
 
       /* ---------- 骑行距离分布 ---------- */
       const buckets = Array.isArray(d.distance_buckets) ? d.distance_buckets : [];
@@ -1440,12 +1668,12 @@
         const rings = buckets.map((x, i) => {
           const p = (N(x.cnt) / bTotal) * 100;
           if (p <= 0) return '';
-          const seg = `<circle cx="21" cy="21" r="15.9155" fill="none" stroke="${bColors[i % bColors.length]}" stroke-width="5" stroke-dasharray="${Math.max(0.4, p - 0.9).toFixed(2)} ${(100 - Math.max(0.4, p - 0.9)).toFixed(2)}" stroke-dashoffset="${(25 - acc).toFixed(2)}"/>`;
+          const seg = `<circle class="seg" onclick="dashBucketDetail(${i})" cx="21" cy="21" r="15.9155" fill="none" stroke="${bColors[i % bColors.length]}" stroke-width="5" stroke-dasharray="${Math.max(0.4, p - 0.9).toFixed(2)} ${(100 - Math.max(0.4, p - 0.9)).toFixed(2)}" stroke-dashoffset="${(25 - acc).toFixed(2)}"><title>${esc(x.key)} · ${N(x.cnt)} 次，点击查看明细</title></circle>`;
           acc += p;
           return seg;
         }).join('');
         const legend = buckets.map((x, i) => `
-          <div class="row"><i style="background:${bColors[i % bColors.length]}"></i><span class="nm">${esc(x.key)}</span><b>${fmt(x.cnt)}</b><span class="pc">${pct(x.cnt, bTotal)}%</span></div>`).join('');
+          <div class="row click" onclick="dashBucketDetail(${i})"><i style="background:${bColors[i % bColors.length]}"></i><span class="nm">${esc(x.key)}</span><b>${fmt(x.cnt)}</b><span class="pc">${pct(x.cnt, bTotal)}%</span></div>`).join('');
         donutHtml = `<div class="donut-wrap">
           <svg viewBox="0 0 42 42" role="img" aria-label="骑行距离分布">
             <circle cx="21" cy="21" r="15.9155" fill="none" stroke="#F2F3F5" stroke-width="5"/>
@@ -1463,41 +1691,27 @@
       const nuMax = nu.length ? Math.max(...nu.map(x => N(x.cnt))) : 0;
       let nuSvg = '<div class="mini-empty">暂无数据</div>';
       if (nu.length) {
-        const W2 = 340, H2 = 116, L2 = 8, R2 = 8, T2 = 12, B2 = 22;
+        const W2 = 340, H2 = 122, L2 = 8, R2 = 8, T2 = 12, B2 = 26;
         const iw2 = W2 - L2 - R2, ih2 = H2 - T2 - B2, base2 = T2 + ih2;
         const step2 = iw2 / nu.length;
         const max2 = Math.max(1, ...nu.map(x => N(x.cnt)));
         const p2 = nu.map((x, i) => [L2 + step2 * i + step2 / 2, base2 - (N(x.cnt) / max2) * ih2]);
-        let l2 = `M${p2[0][0].toFixed(1)},${p2[0][1].toFixed(1)}`;
-        for (let i = 0; i < p2.length - 1; i++) {
-          const a = p2[i], b = p2[i + 1], dx = (b[0] - a[0]) / 3;
-          l2 += ` C${(a[0] + dx).toFixed(1)},${a[1].toFixed(1)} ${(b[0] - dx).toFixed(1)},${b[1].toFixed(1)} ${b[0].toFixed(1)},${b[1].toFixed(1)}`;
-        }
-        const a2 = `${l2} L${p2[p2.length - 1][0].toFixed(1)},${base2} L${p2[0][0].toFixed(1)},${base2} Z`;
-        const last = p2[p2.length - 1];
+        const bw2 = Math.max(4, Math.min(8, step2 * 0.66));
+        const bars2 = nu.map((x, i) => {
+          const hh = Math.max(2, (N(x.cnt) / max2) * ih2);
+          const bx = p2[i][0] - bw2 / 2;
+          return `<rect class="nu-bar" x="${bx.toFixed(1)}" y="${(base2 - hh).toFixed(1)}" width="${bw2.toFixed(1)}" height="${hh.toFixed(1)}" rx="2" fill="url(#gUser)" onclick="dashDayDetail('users',${i})"><title>${esc(x.day)} · 新增 ${N(x.cnt)} 人，点击查看明细</title></rect>`;
+        }).join('');
+        const hits2 = nu.map((x, i) =>
+          `<rect class="nu-hit" x="${(L2 + step2 * i).toFixed(1)}" y="${T2}" width="${step2.toFixed(1)}" height="${ih2}" onclick="dashDayDetail('users',${i})"><title>${esc(x.day)} · 新增 ${N(x.cnt)} 人，点击查看明细</title></rect>`).join('');
+        const xl2 = nu.map((x, i) => (i % 5 === 0 || i === nu.length - 1)
+          ? `<text x="${p2[i][0].toFixed(1)}" y="${H2 - 8}" text-anchor="middle" font-size="9" fill="rgba(0,0,0,.42)">${esc(x.day)}</text>`
+          : '').join('');
         nuSvg = `<div class="chart-box"><svg viewBox="0 0 ${W2} ${H2}" role="img" aria-label="近 30 日新增用户">
-          <defs><linearGradient id="gUser" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(0,82,217,.26)"/><stop offset="1" stop-color="rgba(0,82,217,0)"/></linearGradient></defs>
+          <defs><linearGradient id="gUser" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(0,82,217,.58)"/><stop offset="1" stop-color="rgba(0,82,217,.16)"/></linearGradient></defs>
           <line x1="${L2}" y1="${base2}" x2="${W2 - R2}" y2="${base2}" stroke="#F0F2F5"/>
-          <path d="${a2}" fill="url(#gUser)"/>
-          <path d="${l2}" fill="none" stroke="#0052D9" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2.2" fill="#fff" stroke="#0052D9" stroke-width="1.5"/>
-          <text x="${L2}" y="${H2 - 6}" font-size="9.5" fill="rgba(0,0,0,.4)">${esc(nu[0].day)}</text>
-          <text x="${W2 - R2}" y="${H2 - 6}" text-anchor="end" font-size="9.5" fill="rgba(0,0,0,.4)">${esc(nu[nu.length - 1].day)}</text>
+          ${bars2}${hits2}${xl2}
         </svg></div>`;
-      }
-
-      /* ---------- 路线难度构成 ---------- */
-      const diff = Array.isArray(d.difficulty) ? d.difficulty : [];
-      const diffTotal = diff.reduce((a, x) => a + N(x.cnt), 0);
-      const diffColors = ['#0052D9', '#4E86F5', '#8FB0F8', '#C9D8FB', '#E4ECFD'];
-      const dColor = (x, i) => (x.key === '未标注' ? '#C8CBD1' : diffColors[i % diffColors.length]);
-      let diffHtml = '<div class="mini-empty">暂无路线数据</div>';
-      if (diffTotal > 0) {
-        const bar = diff.map((x, i) =>
-          `<i style="width:${(N(x.cnt) / diffTotal * 100).toFixed(2)}%;background:${dColor(x, i)}" title="${esc(x.key)} · ${N(x.cnt)} 条"></i>`).join('');
-        const list = diff.map((x, i) => `
-          <div class="row"><i style="background:${dColor(x, i)}"></i><span class="nm">${esc(x.key || '未标注')}</span><b>${fmt(x.cnt)}</b><span class="pc">${pct(x.cnt, diffTotal)}%</span></div>`).join('');
-        diffHtml = `<div class="stack-bar">${bar}</div><div class="stack-list">${list}</div>`;
       }
 
       /* ---------- 近 7 日路线热度 ---------- */
@@ -1505,7 +1719,7 @@
       const top7Max = Math.max(1, ...top7.map(r => N(r.ride_count)));
       const top7Html = top7.length ? top7.map((r, i) => {
         const nm = routeNames[String(r.route_id)] || ('路线 #' + r.route_id);
-        return `<div class="rank-row r${i + 1}">
+        return `<div class="rank-row r${i + 1} click" onclick="dashRouteDetail('top7',${i})" title="点击查看路线明细">
           <span class="rank-idx">${i + 1}</span>
           <div class="rank-main">
             <div class="rank-line"><span class="nm">${esc(nm)}</span><span class="cnt">${N(r.ride_count)} 次</span></div>
@@ -1520,7 +1734,7 @@
       const rankMax = Math.max(1, ...rank.map(r => N(r.rider_count)));
       const rankHtml = rank.length ? rank.map((r, i) => {
         const nm = routeNames[String(r.route_id)] || ('路线 #' + r.route_id);
-        return `<div class="rank-row r${i + 1}">
+        return `<div class="rank-row r${i + 1} click" onclick="dashRouteDetail('today',${i})" title="点击查看路线明细">
           <span class="rank-idx">${i + 1}</span>
           <div class="rank-main">
             <div class="rank-line"><span class="nm">${esc(nm)}</span><span class="cnt">${N(r.rider_count)} 人</span></div>
@@ -1531,18 +1745,25 @@
 
       /* ---------- 内容资产 ---------- */
       const ovRows = [
-        { n: '徽章发放', v: d.badges_earned, s: `共 ${fmt(d.badges_total)} 枚徽章`, i: NICON.badges },
-        { n: '打卡记录', v: d.checkins_total, s: `${fmt(d.checkpoints_total)} 个打卡点`, i: NICON.checkpoints },
-        { n: '行程规划', v: d.trip_plans_total, s: '用户创建的出发计划', i: NICON.logs },
-        { n: '路线收藏', v: d.favorites_total, s: `${fmt(d.routes_active)} 条启用路线`, i: NICON.star },
-        { n: '用户反馈', v: d.feedback_total, s: `近 7 日 +${fmt(d.feedback_7d)}`, i: NICON.feedback },
-        { n: '安全上报', v: d.incidents_total, s: '累计道路事件', i: NICON.incidents },
-      ].map(a => `
-        <div class="ov-row">
+        { n: '徽章发放', v: d.badges_earned, s: `共 ${fmt(d.badges_total)} 枚徽章`, i: NICON.badges, mod: 'user_badges' },
+        { n: '打卡记录', v: d.checkins_total, s: `${fmt(d.checkpoints_total)} 个打卡点`, i: NICON.checkpoints, mod: 'ride_checkins' },
+        { n: '行程规划', v: d.trip_plans_total, s: '用户创建的出发计划', i: NICON.logs, mod: 'trip_plans' },
+        { n: '路线收藏', v: d.favorites_total, s: `${fmt(d.routes_active)} 条启用路线`, i: NICON.star, mod: 'route_favorites' },
+        { n: '用户反馈', v: d.feedback_total, s: `近 7 日 +${fmt(d.feedback_7d)}`, i: NICON.feedback, mod: 'feedback' },
+        { n: '安全上报', v: d.incidents_total, s: '累计道路事件', i: NICON.incidents, mod: 'incidents' },
+      ].map((a, i) => `
+        <div class="ov-row click" onclick="dashAssetDetail(${i})" title="点击查看明细">
           <span class="ov-ico">${a.i}</span>
           <div class="nm">${a.n}<span>${a.s}</span></div>
           <span class="val">${fmt(a.v)}</span>
+          <span class="ov-go">›</span>
         </div>`).join('');
+
+      window.__dashCache = {
+        d, trend, tCount, tDist, nu, nuTotal, nuMax,
+        heat, heatDays, heatMap, heatMax, hourTotals, peakH,
+        buckets, bTotal, top7, rank, routeNames, WEEK,
+      };
 
       view.innerHTML = `
         <div class="kpi-grid">${kpiHtml}</div>
@@ -1550,38 +1771,57 @@
         <div class="dash-2">
           <div class="panel card">
             <div class="panel-head">
-              <div><h3>近 30 日骑行趋势</h3><div class="sub">柱状为骑行次数，折线为骑行里程</div></div>
-              <div style="display:flex;flex-direction:column;align-items:flex-end;gap:7px;flex-shrink:0">
+              <div><h3>近 30 日骑行趋势</h3><div class="sub">${trend.length ? trend[0].day + ' — ' + trend[trend.length - 1].day : '暂无数据'} · 柱状为次数，折线为里程，点击日期看明细</div></div>
+              <div class="ph-right">
                 <span class="panel-badge">${fmt(tCount)} 次 · ${kmStr(tDist)} km</span>
                 <span class="legend"><span><i style="background:#0052D9"></i>次数</span><span><i class="ln" style="background:#2BA471"></i>里程 km</span></span>
+                <span class="dash-more" onclick="dashTrendDetail()">查看明细</span>
               </div>
             </div>
             ${trendSvg}
           </div>
           <div class="panel card">
             <div class="panel-head">
-              <div><h3>活跃时段热力</h3><div class="sub">近 7 日 × 24 小时骑行次数</div></div>
-              <span class="panel-badge">${heatMax > 0 ? '峰值 ' + peakH + ':00' : '暂无骑行'}</span>
+              <div><h3>活跃时段热力</h3><div class="sub">近 7 日 × 24 小时骑行次数 · 点击色块查看明细</div></div>
+              <div class="ph-right">
+                <span class="panel-badge">${heatMax > 0 ? '峰值 ' + peakH + ':00' : '暂无骑行'}</span>
+                <span class="dash-more" onclick="dashHeatPanel()">查看明细</span>
+              </div>
             </div>
             <div class="hm-wrap">
               <div class="hm-grid"><div class="hm-h"></div>${heatHead}${heatRows}</div>
               <div class="hm-foot"><span>少</span><span class="hm-scale">${heatScale}</span><span>多</span></div>
             </div>
+            ${heatTop.length ? `<div class="hm-top">
+              <div class="hm-top-h">高频时段 · 点击查看明细</div>
+              ${heatTop.map((s, i) => `<div class="hm-top-row" onclick="dashHeatDetail('${jsArg(s.day).slice(1, -1)}',${s.h})" title="点击查看该时段明细">
+                <span class="rk">${i + 1}</span>
+                <span class="nm">周${WEEK[s.dow - 1] || ''} ${String(s.h).padStart(2, '0')}:00</span>
+                <span class="bar"><i style="width:${heatTopMax ? Math.max(6, Math.round(s.v / heatTopMax * 100)) : 0}%"></i></span>
+                <b>${fmt(s.v)} 次</b>
+              </div>`).join('')}
+            </div>` : ''}
           </div>
         </div>
 
-        <div class="dash-3">
+        <div class="dash-2-even">
           <div class="panel card">
             <div class="panel-head">
-              <div><h3>骑行距离分布</h3><div class="sub">全部骑行按单次里程分段</div></div>
-              <span class="panel-badge">${fmt(bTotal)} 次</span>
+              <div><h3>骑行距离分布</h3><div class="sub">全部骑行按单次里程分段 · 点击分段查看明细</div></div>
+              <div class="ph-right">
+                <span class="panel-badge">${fmt(bTotal)} 次</span>
+                <span class="dash-more" onclick="dashBucketDetail(0)">查看明细</span>
+              </div>
             </div>
             ${donutHtml}
           </div>
           <div class="panel card">
             <div class="panel-head">
-              <div><h3>新增用户</h3><div class="sub">近 30 日每日注册</div></div>
-              <span class="panel-badge">+${fmt(nuTotal)}</span>
+              <div><h3>近 30 日新增用户</h3><div class="sub">${nu.length ? nu[0].day + ' — ' + nu[nu.length - 1].day : '暂无数据'} · 每日新增人数</div></div>
+              <div class="ph-right">
+                <span class="panel-badge">+${fmt(nuTotal)}</span>
+                <span class="dash-more" onclick="dashUserDetail()">查看明细</span>
+              </div>
             </div>
             ${nuSvg}
             <div class="mini-stats">
@@ -1589,27 +1829,31 @@
               <div><span>单日峰值</span><b>${fmt(nuMax)} 人</b></div>
             </div>
           </div>
-          <div class="panel card">
-            <div class="panel-head">
-              <div><h3>路线难度构成</h3><div class="sub">按已上线路线统计</div></div>
-              <span class="panel-badge">${fmt(d.routes_total)} 条</span>
-            </div>
-            ${diffHtml}
-          </div>
         </div>
 
         <div class="dash-3">
           <div class="panel card">
             <div class="panel-head">
-              <div><h3>近 7 日路线热度</h3><div class="sub">按骑行次数排序</div></div>
-              <span class="panel-badge">Top ${top7.length}</span>
+              <div><h3>近 7 日路线热度</h3><div class="sub">按骑行次数排序 · 点击路线查看明细</div></div>
+              <div class="ph-right">
+                <span class="panel-badge">前 ${top7.length} 名</span>
+                <span class="dash-more" onclick="dashRoutePanel('top7')">查看明细</span>
+              </div>
             </div>
             ${top7Html}
+            <div class="rank-foot">
+              <div><span>近 7 日骑行</span><b>${fmt(d.rides_7d_total)} 次</b></div>
+              <div><span>上榜路线</span><b>${top7.length} 条</b></div>
+              <div><span>日均骑行</span><b>${fmt(Math.round(N(d.rides_7d_total) / 7))} 次</b></div>
+            </div>
           </div>
           <div class="panel card">
             <div class="panel-head">
-              <div><h3>今日各路线骑行人数</h3><div class="sub">按人数排序</div></div>
-              <span class="panel-badge">${rank.length} 条</span>
+              <div><h3>今日各路线骑行人数</h3><div class="sub">按人数排序 · 点击路线查看明细</div></div>
+              <div class="ph-right">
+                <span class="panel-badge">${rank.length} 条</span>
+                <span class="dash-more" onclick="dashRoutePanel('today')">查看明细</span>
+              </div>
             </div>
             ${rankHtml}
             <div class="rank-foot">
@@ -1620,13 +1864,454 @@
           </div>
           <div class="panel card">
             <div class="panel-head">
-              <div><h3>内容与反馈</h3><div class="sub">平台沉淀数据</div></div>
+              <div><h3>内容与反馈</h3><div class="sub">平台沉淀数据 · 点击条目查看明细</div></div>
               <span class="panel-badge">累计</span>
             </div>
             <div class="ov-list">${ovRows}</div>
           </div>
         </div>`;
     }
+
+    // ============ 仪表盘数据明细 ============
+    const DD_WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+    const ddCache = () => window.__dashCache || null;
+    function ddN(v) { const n = Number(v); return Number.isFinite(n) ? n : 0; }
+    function ddFmt(v) { return Math.round(ddN(v)).toLocaleString('zh-CN'); }
+    function ddKm(m) {
+      const x = ddN(m) / 1000;
+      if (x >= 1000) return Math.round(x).toLocaleString('zh-CN');
+      if (x >= 100) return String(Math.round(x));
+      return String(+x.toFixed(1));
+    }
+    function ddPct(v, t) { return !t ? 0 : Math.round((ddN(v) / ddN(t)) * 100); }
+    function ddFullDay(day) {
+      const m = String(day || '').match(/^(\d{1,2})-(\d{1,2})$/);
+      if (!m) return String(day || '');
+      const pad = s => String(s).padStart(2, '0');
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      let y = now.getFullYear();
+      let dt = new Date(y, Number(m[1]) - 1, Number(m[2]));
+      if (dt.getTime() - today.getTime() > 86400000) { y -= 1; dt = new Date(y, Number(m[1]) - 1, Number(m[2])); }
+      return `${y}-${pad(m[1])}-${pad(m[2])}`;
+    }
+    function ddWeekText(day) {
+      const s = ddFullDay(day);
+      const dt = new Date(s + 'T00:00:00');
+      return Number.isNaN(dt.getTime()) ? '' : '周' + DD_WEEK[dt.getDay()];
+    }
+    function ddRange(arr) {
+      if (!Array.isArray(arr) || !arr.length) return '暂无数据';
+      return `${ddFullDay(arr[0].day)} — ${ddFullDay(arr[arr.length - 1].day)}`;
+    }
+    function ddDelta(cur, prev) {
+      if (prev === null || prev === undefined) return '<span class="flat">—</span>';
+      const diff = ddN(cur) - ddN(prev);
+      const cls = diff > 0 ? 'up' : (diff < 0 ? 'down' : 'flat');
+      return `<span class="${cls}">${diff > 0 ? '+' : ''}${ddFmt(diff)}</span>`;
+    }
+    function ddStat(label, value, unit) {
+      return `<div><span>${esc(label)}</span><b>${value}${unit ? `<small>${esc(unit)}</small>` : ''}</b></div>`;
+    }
+    function ddOpen(html) {
+      const modal = document.getElementById('modal');
+      const box = document.getElementById('modalBox');
+      box.innerHTML = html;
+      modal.classList.add('dash-detail');
+      modal.style.display = 'block';
+      modal.scrollTop = 0;
+    }
+    function ddShell(title, sub, stats, body, opt = {}) {
+      return `<div class="dd-head">
+          <div><h3>${title}</h3><div class="dd-sub">${sub}</div></div>
+          <button class="btn-ghost btn-sm" onclick="closeModal()">关闭</button>
+        </div>
+        ${stats && stats.length ? `<div class="dd-sum">${stats.join('')}</div>` : ''}
+        ${opt.note ? `<div class="dd-note">${opt.note}</div>` : ''}
+        ${body}
+        <div class="dd-foot"><span>${opt.foot || ''}</span><div class="actions">${opt.actions || ''}<button class="btn-ghost" onclick="closeModal()">关闭</button></div></div>`;
+    }
+    function ddEmpty(text) { return `<div class="dd-empty">${esc(text)}</div>`; }
+    function ddTrack(v, max) {
+      const p = max > 0 && ddN(v) > 0 ? Math.max(3, Math.round(ddN(v) / max * 100)) : 0;
+      return `<span class="dd-track"><i style="width:${p}%"></i></span>`;
+    }
+    function ddHourBars(vals, active) {
+      const max = Math.max(1, ...vals.map(ddN));
+      return `<div class="dd-hourbars">${vals.map((v, h) => `
+        <div class="${h === active ? 'peak' : ''}" title="${h}:00 · ${ddFmt(v)} 次">
+          <i style="height:${Math.max(2, Math.round(ddN(v) / max * 100))}%"></i>
+          <span>${h % 3 === 0 ? h : ''}</span>
+        </div>`).join('')}</div>`;
+    }
+
+    function ddTrendTable(sel) {
+      const c = ddCache();
+      if (!c || !c.trend.length) return ddEmpty('近 30 日暂无骑行数据');
+      const max = Math.max(1, ...c.trend.map(x => ddN(x.cnt)));
+      const rows = c.trend.map((x, i) => {
+        const cnt = ddN(x.cnt), dist = ddN(x.distance_m);
+        const prev = i > 0 ? ddN(c.trend[i - 1].cnt) : null;
+        return `<tr class="${i === sel ? 'sel' : ''}" onclick="dashDayDetail('trend',${i})" title="点击查看 ${esc(ddFullDay(x.day))} 明细">
+          <td><div class="dd-day">${esc(ddFullDay(x.day))}<span>${ddWeekText(x.day)}</span></div></td>
+          <td><b>${ddFmt(cnt)}</b> ${ddTrack(cnt, max)}</td>
+          <td>${dist ? ddKm(dist) + ' km' : '—'}</td>
+          <td>${cnt ? ddKm(dist / cnt) + ' km' : '—'}</td>
+          <td>${ddDelta(cnt, prev)}</td>
+        </tr>`;
+      }).join('');
+      return `<div class="dd-scroll"><table class="dd-table">
+        <thead><tr><th>日期</th><th>骑行次数</th><th>骑行里程</th><th>均次里程</th><th>较前日次数</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>`;
+    }
+
+    function ddUserTable(sel) {
+      const c = ddCache();
+      if (!c || !c.nu.length) return ddEmpty('近 30 日暂无新增用户');
+      const max = Math.max(1, ...c.nu.map(x => ddN(x.cnt)));
+      let acc = 0;
+      const rows = c.nu.map((x, i) => {
+        const cnt = ddN(x.cnt);
+        const prev = i > 0 ? ddN(c.nu[i - 1].cnt) : null;
+        acc += cnt;
+        return `<tr class="${i === sel ? 'sel' : ''}" onclick="dashDayDetail('users',${i})" title="点击查看 ${esc(ddFullDay(x.day))} 明细">
+          <td><div class="dd-day">${esc(ddFullDay(x.day))}<span>${ddWeekText(x.day)}</span></div></td>
+          <td><b>${ddFmt(cnt)}</b> ${ddTrack(cnt, max)}</td>
+          <td>${ddPct(cnt, c.nuTotal)}%</td>
+          <td>${ddDelta(cnt, prev)}</td>
+          <td>${ddFmt(acc)}</td>
+        </tr>`;
+      }).join('');
+      return `<div class="dd-scroll"><table class="dd-table">
+        <thead><tr><th>日期</th><th>新增用户</th><th>30 日占比</th><th>较前日</th><th>累计新增</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>`;
+    }
+
+    window.dashDayDetail = (kind, i) => {
+      const c = ddCache();
+      if (!c) return;
+      i = Number(i) || 0;
+      if (kind === 'users') {
+        const x = c.nu[i];
+        if (!x) { ddOpen(ddShell('新增用户明细', '该日期暂无数据', [], ddEmpty('暂无数据'))); return; }
+        const cnt = ddN(x.cnt);
+        const prev = i > 0 ? ddN(c.nu[i - 1].cnt) : null;
+        const upto = c.nu.slice(0, i + 1).reduce((a, y) => a + ddN(y.cnt), 0);
+        const last7 = c.nu.slice(Math.max(0, i - 6), i + 1);
+        const avg7 = last7.length ? last7.reduce((a, y) => a + ddN(y.cnt), 0) / last7.length : 0;
+        const rankNo = 1 + c.nu.filter(y => ddN(y.cnt) > cnt).length;
+        const stats = [
+          ddStat('当日新增', ddFmt(cnt), '人'),
+          ddStat('近 7 日均', avg7.toFixed(1), '人'),
+          ddStat('截至当日累计', ddFmt(upto), '人'),
+          ddStat('较前日', ddDelta(cnt, prev), '人'),
+        ];
+        const note = `当日新增占近 30 日总量的 <b>${ddPct(cnt, c.nuTotal)}%</b>，在 30 天中排第 <b>${rankNo}</b> 位。`;
+        ddOpen(ddShell(`${esc(ddFullDay(x.day))} · ${ddWeekText(x.day)}`, '注册用户 · 当日明细',
+          stats, ddUserTable(i), {
+            note, foot: `近 30 日合计 +${ddFmt(c.nuTotal)} 人 · 点击表格任意日期可切换`,
+            actions: `<button class="btn-ghost" onclick="dashUserDetail()">查看 30 日总览</button>`,
+          }));
+        return;
+      }
+      const x = c.trend[i];
+      if (!x) { ddOpen(ddShell('骑行明细', '该日期暂无数据', [], ddEmpty('暂无数据'))); return; }
+      const cnt = ddN(x.cnt), dist = ddN(x.distance_m);
+      const prev = i > 0 ? c.trend[i - 1] : null;
+      const avgM = cnt ? dist / cnt : 0;
+      const rankNo = 1 + c.trend.filter(y => ddN(y.cnt) > cnt).length;
+      const stats = [
+        ddStat('骑行次数', ddFmt(cnt), '次'),
+        ddStat('骑行里程', ddKm(dist), 'km'),
+        ddStat('均次里程', cnt ? ddKm(avgM) : '0', 'km'),
+        ddStat('较前日次数', ddDelta(cnt, prev ? ddN(prev.cnt) : null), '次'),
+      ];
+      const note = `该日占近 30 日骑行次数的 <b>${ddPct(cnt, c.tCount)}%</b>、里程的 <b>${ddPct(dist, c.tDist)}%</b>，次数排第 <b>${rankNo}</b> 位。`;
+      ddOpen(ddShell(`${esc(ddFullDay(x.day))} · ${ddWeekText(x.day)}`, '骑行数据 · 当日明细',
+        stats, ddTrendTable(i), {
+          note, foot: `近 30 日合计 ${ddFmt(c.tCount)} 次 · ${ddKm(c.tDist)} km · 点击表格任意日期可切换`,
+          actions: `<button class="btn-ghost" onclick="dashTrendDetail()">查看 30 日总览</button>`,
+        }));
+    };
+
+    window.dashTrendDetail = () => {
+      const c = ddCache();
+      if (!c) return;
+      const days = c.trend.length;
+      const peak = days ? c.trend.reduce((a, b) => ddN(b.cnt) > ddN(a.cnt) ? b : a, c.trend[0]) : null;
+      const stats = [
+        ddStat('近 30 日骑行', ddFmt(c.tCount), '次'),
+        ddStat('近 30 日里程', ddKm(c.tDist), 'km'),
+        ddStat('日均次数', (c.tCount / Math.max(1, days)).toFixed(1), '次'),
+        ddStat('单日峰值', peak ? ddFmt(peak.cnt) : '0', '次'),
+      ];
+      ddOpen(ddShell('近 30 日骑行明细', `${ddRange(c.trend)} · 共 ${days} 天`, stats,
+        ddTrendTable(-1), {
+          note: '点击表格中任意日期，可查看该日骑行次数、里程、均次里程及与前一日的变化。',
+          foot: `合计 ${ddFmt(c.tCount)} 次 · ${ddKm(c.tDist)} km · 单日峰值 ${peak ? esc(ddFullDay(peak.day)) : '—'}`,
+          actions: `<button class="btn-ghost" onclick="closeModal();switchView('rides')">查看骑行记录</button>`,
+        }));
+    };
+
+    window.dashUserDetail = () => {
+      const c = ddCache();
+      if (!c) return;
+      const days = c.nu.length;
+      const peak = days ? c.nu.reduce((a, b) => ddN(b.cnt) > ddN(a.cnt) ? b : a, c.nu[0]) : null;
+      const stats = [
+        ddStat('近 30 日新增', ddFmt(c.nuTotal), '人'),
+        ddStat('日均新增', (c.nuTotal / Math.max(1, days)).toFixed(1), '人'),
+        ddStat('单日峰值', peak ? ddFmt(peak.cnt) : '0', '人'),
+        ddStat('当前用户总数', ddFmt(c.d.users_total), '人'),
+      ];
+      ddOpen(ddShell('近 30 日新增用户', `${ddRange(c.nu)} · 共 ${days} 天`, stats,
+        ddUserTable(-1), {
+          note: '表格按日期列出每日新增、30 日占比、与前一日变化及累计新增；点击任意日期可查看当日明细。',
+          foot: `合计 +${ddFmt(c.nuTotal)} 人 · 单日峰值 ${peak ? esc(ddFullDay(peak.day)) : '—'}`,
+          actions: `<button class="btn-ghost" onclick="closeModal();switchView('admins')">查看用户与管理员</button>`,
+        }));
+    };
+
+    window.dashLiveDetail = () => {
+      const c = ddCache();
+      if (!c) return;
+      const d = c.d;
+      const stats = [
+        ddStat('实时在骑', ddFmt(d.active_riders), '人'),
+        ddStat('今日骑行', ddFmt(d.rides_today), '次'),
+        ddStat('今日骑手', ddFmt(d.riders_today), '人'),
+        ddStat('近 7 日骑行', ddFmt(d.rides_7d_total), '次'),
+      ];
+      const rows = [
+        ['统计口径', '最近 10 分钟内仍有轨迹上报的用户'],
+        ['实时在骑', `${ddFmt(d.active_riders)} 人`],
+        ['今日累计骑行', `${ddFmt(d.rides_today)} 次`],
+        ['今日参与骑手', `${ddFmt(d.riders_today)} 人`],
+        ['近 7 日骑行', `${ddFmt(d.rides_7d_total)} 次`],
+        ['近 30 日骑行', `${ddFmt(d.rides_30d_total)} 次`],
+      ];
+      ddOpen(ddShell('实时在骑明细', '按最近 10 分钟轨迹上报统计', stats,
+        `<div class="dd-scroll"><table class="dd-table"><thead><tr><th>指标</th><th>数值</th></tr></thead><tbody>
+          ${rows.map(r => `<tr><td>${esc(r[0])}</td><td class="dd-strong">${esc(r[1])}</td></tr>`).join('')}
+        </tbody></table></div>`, {
+          note: '用户停止上报轨迹后会自动从「实时在骑」中移除；该指标反映当前在线骑行规模，不等同于注册用户数。',
+          foot: '数据每刷新一次重新聚合',
+          actions: `<button class="btn-ghost" onclick="closeModal();switchView('rides')">查看骑行记录</button>`,
+        }));
+    };
+
+    window.dashHeatDetail = (day, h) => {
+      const c = ddCache();
+      if (!c) return;
+      h = Number(h) || 0;
+      const row = c.heatMap[day];
+      const cells = row ? row.cells : {};
+      const vals = Array.from({ length: 24 }, (_, i) => ddN(cells[i]));
+      const dayTotal = vals.reduce((a, b) => a + b, 0);
+      const v = vals[h] || 0;
+      const avg = c.heatDays.length ? ddN(c.hourTotals[h]) / c.heatDays.length : 0;
+      const stats = [
+        ddStat('该时段骑行', ddFmt(v), '次'),
+        ddStat('当日合计', ddFmt(dayTotal), '次'),
+        ddStat('占当日', ddPct(v, dayTotal) + '%', ''),
+        ddStat('该小时 7 日均', avg.toFixed(1), '次'),
+      ];
+      const list = c.heatDays.map(d => {
+        const r = c.heatMap[d];
+        const vals2 = Array.from({ length: 24 }, (_, x) => ddN(r && r.cells[x]));
+        const total = vals2.reduce((a, b) => a + b, 0);
+        const hv = vals2[h] || 0;
+        return `<tr class="${d === day ? 'sel' : ''}" onclick="dashHeatDetail('${d}',${h})">
+          <td><div class="dd-day">${esc(ddFullDay(d))}<span>${ddWeekText(d)}</span></div></td>
+          <td>${ddFmt(hv)}</td><td>${ddFmt(total)}</td><td>${ddPct(hv, total)}%</td>
+        </tr>`;
+      }).join('');
+      ddOpen(ddShell(`${esc(ddFullDay(day))} · ${ddWeekText(day)} ${h}:00–${String(h + 1).padStart(2, '0')}:00`,
+        '活跃时段 · 小时明细', stats,
+        `<div style="font-size:12px;color:var(--td-text-3);margin:2px 0 6px">当日 24 小时骑行分布（深色为当前时段）</div>
+         ${ddHourBars(vals, h)}
+         <div class="dd-scroll"><table class="dd-table"><thead><tr><th>日期</th><th>该时段次数</th><th>当日合计</th><th>占当日</th></tr></thead><tbody>${list}</tbody></table></div>`, {
+          note: `该时段当日共 <b>${ddFmt(v)}</b> 次骑行，占当日 <b>${ddPct(v, dayTotal)}%</b>；近 7 日同一小时的日均值为 <b>${avg.toFixed(1)}</b> 次。`,
+          foot: `近 7 日该时段合计 ${ddFmt(c.hourTotals[h] || 0)} 次 · 点击表格任意日期可切换`,
+          actions: `<button class="btn-ghost" onclick="dashHeatPanel()">查看热力总览</button>`,
+        }));
+    };
+
+    window.dashHeatPanel = () => {
+      const c = ddCache();
+      if (!c) return;
+      const total = c.hourTotals.reduce((a, b) => a + ddN(b), 0);
+      const days = c.heatDays.length;
+      const stats = [
+        ddStat('近 7 日骑行', ddFmt(total), '次'),
+        ddStat('日均骑行', (total / Math.max(1, days)).toFixed(1), '次'),
+        ddStat('峰值时段', `${c.peakH}:00–${String(c.peakH + 1).padStart(2, '0')}:00`, ''),
+        ddStat('峰值次数', ddFmt(c.heatMax), '次'),
+      ];
+      const rows = c.heatDays.map(d => {
+        const r = c.heatMap[d];
+        const vals = Array.from({ length: 24 }, (_, h) => ddN(r && r.cells[h]));
+        const dayTotal = vals.reduce((a, b) => a + b, 0);
+        const peak = vals.indexOf(Math.max(...vals));
+        return `<tr onclick="dashHeatDetail('${d}',${peak})">
+          <td><div class="dd-day">${esc(ddFullDay(d))}<span>${ddWeekText(d)}</span></div></td>
+          <td><b>${ddFmt(dayTotal)}</b></td>
+          <td>${peak}:00–${String(peak + 1).padStart(2, '0')}:00</td>
+          <td>${ddFmt(vals[peak])}</td>
+        </tr>`;
+      }).join('');
+      ddOpen(ddShell('活跃时段热力总览', `${ddRange(c.heatDays.map(d => ({ day: d })))} · 近 7 日 × 24 小时`, stats,
+        `<div style="font-size:12px;color:var(--td-text-3);margin:2px 0 6px">24 小时骑行总量分布（深色为峰值小时）</div>
+         ${ddHourBars(c.hourTotals, c.peakH)}
+         <div class="dd-scroll"><table class="dd-table"><thead><tr><th>日期</th><th>当日骑行</th><th>峰值时段</th><th>峰值次数</th></tr></thead><tbody>${rows}</tbody></table></div>`, {
+          note: '热力按近 7 日每日 24 小时的骑行次数聚合；点击色块或下方日期可继续查看具体小时。',
+          foot: `合计 ${ddFmt(total)} 次 · 峰值时段 ${c.peakH}:00`,
+          actions: '',
+        }));
+    };
+
+    window.dashBucketDetail = (i) => {
+      const c = ddCache();
+      if (!c) return;
+      i = Number(i) || 0;
+      const x = c.buckets[i];
+      if (!x) { ddOpen(ddShell('骑行距离分布', '暂无骑行数据', [], ddEmpty('暂无骑行数据'))); return; }
+      const max = Math.max(1, ...c.buckets.map(y => ddN(y.cnt)));
+      const top = c.buckets.reduce((a, b) => ddN(b.cnt) > ddN(a.cnt) ? b : a, c.buckets[0]);
+      const stats = [
+        ddStat('该区间骑行', ddFmt(x.cnt), '次'),
+        ddStat('区间占比', ddPct(x.cnt, c.bTotal) + '%', ''),
+        ddStat('全部骑行', ddFmt(c.bTotal), '次'),
+        ddStat('最大区间', esc(top.key), ''),
+      ];
+      const rows = c.buckets.map((y, idx) => `
+        <tr class="${idx === i ? 'sel' : ''}" onclick="dashBucketDetail(${idx})">
+          <td>${esc(y.key)}</td><td><b>${ddFmt(y.cnt)}</b> ${ddTrack(y.cnt, max)}</td>
+          <td>${ddPct(y.cnt, c.bTotal)}%</td>
+        </tr>`).join('');
+      ddOpen(ddShell(`单次里程 ${esc(x.key)}`, '骑行距离分布 · 区间明细', stats,
+        `<div class="dd-scroll"><table class="dd-table"><thead><tr><th>里程区间</th><th>骑行次数</th><th>占比</th></tr></thead><tbody>${rows}</tbody></table></div>`, {
+          note: `该区间共 <b>${ddFmt(x.cnt)}</b> 次骑行，占全部骑行的 <b>${ddPct(x.cnt, c.bTotal)}%</b>。距离按单次骑行里程分段统计。`,
+          foot: `全部 ${ddFmt(c.bTotal)} 次 · 点击其他区间可切换`,
+          actions: `<button class="btn-ghost" onclick="closeModal();switchView('rides')">查看骑行记录</button>`,
+        }));
+    };
+
+    function ddRouteName(c, id) {
+      return c.routeNames[String(id)] || ('路线 #' + id);
+    }
+    window.dashRouteDetail = (kind, i) => {
+      const c = ddCache();
+      if (!c) return;
+      const arr = kind === 'top7' ? c.top7 : c.rank;
+      const x = arr[Number(i) || 0];
+      if (!x) { ddOpen(ddShell('路线明细', '暂无可展示的路线数据', [], ddEmpty('暂无路线数据'))); return; }
+      const nm = ddRouteName(c, x.route_id);
+      const t7 = c.top7.find(r => String(r.route_id) === String(x.route_id)) || {};
+      const dist = ddN(t7.distance_m);
+      let stats, sub, rows;
+      if (kind === 'top7') {
+        stats = [
+          ddStat('近 7 日骑行', ddFmt(x.ride_count) + ' 次', ''),
+          ddStat('参与骑手', ddFmt(x.rider_count) + ' 人', ''),
+          ddStat('路线里程', ddKm(dist), 'km'),
+          ddStat('热度排名', '#' + (Number(i) + 1), ''),
+        ];
+        sub = '近 7 日路线热度 · 明细';
+        rows = [
+          ['路线名称', nm], ['近 7 日骑行', `${ddFmt(x.ride_count)} 次`],
+          ['参与骑手', `${ddFmt(x.rider_count)} 人`], ['路线里程', dist ? `${ddKm(dist)} km` : '未记录'],
+        ];
+      } else {
+        stats = [
+          ddStat('今日骑手', ddFmt(x.rider_count) + ' 人', ''),
+          ddStat('今日排名', '#' + (Number(i) + 1), ''),
+          ddStat('近 7 日骑行', t7.ride_count != null ? ddFmt(t7.ride_count) + ' 次' : '—', ''),
+          ddStat('路线里程', dist ? ddKm(dist) + ' km' : '—', ''),
+        ];
+        sub = '今日路线骑行人数 · 明细';
+        rows = [
+          ['路线名称', nm], ['今日骑手', `${ddFmt(x.rider_count)} 人`],
+          ['今日排名', `#${Number(i) + 1}`], ['近 7 日骑行', t7.ride_count != null ? `${ddFmt(t7.ride_count)} 次` : '暂无记录'],
+        ];
+      }
+      ddOpen(ddShell(esc(nm), sub, stats,
+        `<div class="dd-scroll"><table class="dd-table"><thead><tr><th>指标</th><th>数值</th></tr></thead><tbody>
+          ${rows.map(r => `<tr><td>${esc(r[0])}</td><td class="dd-strong">${esc(r[1])}</td></tr>`).join('')}
+        </tbody></table></div>`, {
+          note: '路线热度来自骑行记录聚合。可继续查看该路线的打卡点，或进入路线管理调整路线信息。',
+          foot: `路线 ID · ${esc(x.route_id)}`,
+          actions: `<button class="btn-ghost" onclick="closeModal();openRouteCheckpoints(${jsArg(x.route_id)})">查看打卡点</button>
+                    <button class="btn-primary" onclick="closeModal();openMgmt('routes')">路线管理</button>`,
+        }));
+    };
+
+    window.dashRoutePanel = (kind) => {
+      const c = ddCache();
+      if (!c) return;
+      const top7 = kind === 'top7';
+      const arr = top7 ? c.top7 : c.rank;
+      if (!arr.length) { ddOpen(ddShell(top7 ? '近 7 日路线热度' : '今日路线骑行人数', '暂无路线数据', [], ddEmpty('暂无路线数据'))); return; }
+      const max = Math.max(1, ...arr.map(r => ddN(top7 ? r.ride_count : r.rider_count)));
+      const stats = top7 ? [
+        ddStat('覆盖路线', ddFmt(arr.length), '条'),
+        ddStat('近 7 日骑行', ddFmt(arr.reduce((a, r) => a + ddN(r.ride_count), 0)), '次'),
+        ddStat('累计参与', ddFmt(arr.reduce((a, r) => a + ddN(r.rider_count), 0)), '人次'),
+        ddStat('榜首次数', ddFmt(arr[0].ride_count), '次'),
+      ] : [
+        ddStat('覆盖路线', ddFmt(arr.length), '条'),
+        ddStat('今日骑手', ddFmt(c.d.riders_today), '人'),
+        ddStat('榜首人数', ddFmt(arr[0].rider_count), '人'),
+        ddStat('今日骑行', ddFmt(c.d.rides_today), '次'),
+      ];
+      const rows = arr.map((r, i) => {
+        const val = top7 ? ddN(r.ride_count) : ddN(r.rider_count);
+        const t7 = c.top7.find(y => String(y.route_id) === String(r.route_id)) || {};
+        return `<tr onclick="dashRouteDetail('${kind}',${i})">
+          <td>#${i + 1}</td>
+          <td>${esc(ddRouteName(c, r.route_id))}</td>
+          <td><b>${ddFmt(val)}</b> ${ddTrack(val, max)}</td>
+          ${top7 ? `<td>${ddFmt(r.rider_count)} 人</td><td>${ddKm(r.distance_m)} km</td>` : `<td>${t7.ride_count != null ? ddFmt(t7.ride_count) + ' 次' : '—'}</td>`}
+        </tr>`;
+      }).join('');
+      const head = top7
+        ? '<th>排名</th><th>路线</th><th>骑行次数</th><th>参与骑手</th><th>路线里程</th>'
+        : '<th>排名</th><th>路线</th><th>今日骑手</th><th>近 7 日骑行</th>';
+      ddOpen(ddShell(top7 ? '近 7 日路线热度明细' : '今日路线骑行人数明细',
+        top7 ? '按近 7 日骑行次数排序' : '按今日骑手人数排序', stats,
+        `<div class="dd-scroll"><table class="dd-table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`, {
+          note: '点击任意路线可查看该路线的独立明细，并跳转打卡点或路线管理。',
+          foot: `共 ${arr.length} 条路线`,
+          actions: `<button class="btn-primary" onclick="closeModal();openMgmt('routes')">前往路线管理</button>`,
+        }));
+    };
+
+    window.dashAssetDetail = (i) => {
+      const c = ddCache();
+      if (!c) return;
+      const d = c.d;
+      const per = (a, b) => ddN(b) ? (ddN(a) / ddN(b)).toFixed(2) : '0';
+      const defs = [
+        { n: '徽章发放', mod: 'user_badges', stats: [['发放总数', ddFmt(d.badges_earned), '枚'], ['徽章库', ddFmt(d.badges_total), '枚'], ['注册用户', ddFmt(d.users_total), '人'], ['人均获得', per(d.badges_earned, d.users_total), '枚']], note: '徽章发放统计用户已获得的徽章数量；徽章库为后台可配置的徽章总数。' },
+        { n: '打卡记录', mod: 'ride_checkins', stats: [['打卡总数', ddFmt(d.checkins_total), '次'], ['打卡点', ddFmt(d.checkpoints_total), '个'], ['启用路线', ddFmt(d.routes_active), '条'], ['人均打卡', per(d.checkins_total, d.users_total), '次']], note: '打卡记录来自用户骑行途中到达打卡点后的记录，可按路线或用户继续筛选。' },
+        { n: '行程规划', mod: 'trip_plans', stats: [['计划总数', ddFmt(d.trip_plans_total), '个'], ['注册用户', ddFmt(d.users_total), '人'], ['人均计划', per(d.trip_plans_total, d.users_total), '个'], ['近 30 日骑行', ddFmt(d.rides_30d_total), '次']], note: '行程规划为用户在出发页创建的出发计划，可进入模块查看每条计划的状态与路线。' },
+        { n: '路线收藏', mod: 'route_favorites', stats: [['收藏总数', ddFmt(d.favorites_total), '次'], ['启用路线', ddFmt(d.routes_active), '条'], ['全部路线', ddFmt(d.routes_total), '条'], ['人均收藏', per(d.favorites_total, d.users_total), '次']], note: '收藏总量反映路线被用户加入收藏的次数，可进入模块查看收藏明细。' },
+        { n: '用户反馈', mod: 'feedback', stats: [['反馈总数', ddFmt(d.feedback_total), '条'], ['近 7 日', ddFmt(d.feedback_7d), '条'], ['7 日前累计', ddFmt(ddN(d.feedback_total) - ddN(d.feedback_7d)), '条'], ['近 7 日日均', (ddN(d.feedback_7d) / 7).toFixed(1), '条']], note: '反馈与安全上报建议按状态跟进处理；进入模块可查看每条内容与提交时间。' },
+        { n: '安全上报', mod: 'incidents', stats: [['上报总数', ddFmt(d.incidents_total), '条'], ['累计骑行', ddFmt(d.rides_total), '次'], ['每万次骑行', per(ddN(d.incidents_total) * 10000, d.rides_total), '条'], ['今日骑行', ddFmt(d.rides_today), '次']], note: '安全上报为历史累计道路事件，单量较低时建议结合骑行总量一起观察。' },
+      ];
+      const x = defs[Number(i) || 0];
+      if (!x) { ddOpen(ddShell('内容与反馈', '暂无数据', [], ddEmpty('暂无数据'))); return; }
+      ddOpen(ddShell(`${esc(x.n)}明细`, '内容与反馈 · 平台沉淀数据',
+        x.stats.map(s => ddStat(s[0], s[1], s[2])), 
+        `<div class="dd-note">${esc(x.note)}</div>
+         <div class="dd-scroll"><table class="dd-table"><thead><tr><th>指标</th><th>数值</th></tr></thead><tbody>
+           ${x.stats.map(s => `<tr><td>${esc(s[0])}</td><td class="dd-strong">${s[1]}${s[2] ? ' ' + esc(s[2]) : ''}</td></tr>`).join('')}
+         </tbody></table></div>`, {
+          foot: '数据随后台刷新更新',
+          actions: `<button class="btn-primary" onclick="closeModal();switchView(${jsArg(x.mod)})">查看逐条数据</button>`,
+        }));
+    };
+
     window.refreshDashboard = () => loadDashboard();
     window.goQuick = async (key, add) => {
       await switchView(key);
@@ -1635,6 +2320,7 @@
 
     // ============ 内容列表 ============
     function mgmtSubbarHtml() {
+      if (!TABLE_MGMT[current]) return '';
       const a = MGMT[mgmtState.area];
       if (!a) return '';
       const tabs = a.tabs ? `<div class="subnav">${a.tabs.map(t =>
@@ -1669,19 +2355,21 @@
         : current === 'brands' ? '＋ 新增品牌'
         : current === 'routes' ? '＋ 新增路线'
         : current === 'checkpoints' ? '＋ 新增打卡点'
-        : current === 'badges' ? '＋ 新增徽章' : '＋ 新增';
+        : current === 'badges' ? '＋ 新增徽章'
+        : current === 'moto_rules' ? '＋ 新增限行规则' : '＋ 新增';
     }
     async function loadTable() {
       const t = TABLES[current];
+      const readonlyBadge = `<span class="readonly-badge"><svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> 只读 · ${t.readonlyNote || '由 App 自动记录，不可修改'}</span>`;
       document.getElementById('tools').innerHTML = `
-        ${mgmtFilterHtml()}
+        ${t.readonly ? readonlyBadge : mgmtFilterHtml()}
         <input type="search" id="searchInput" placeholder="搜索${t.label}…" oninput="onSearch()">
-        <button class="btn-ghost btn-sm" onclick="exportCsv()">导出 CSV</button>
-        <button class="btn-primary btn-sm" onclick="openForm()">${addLabel()}</button>`;
+        <button class="btn-ghost btn-sm" onclick="exportCsv()">导出表格</button>
+        ${t.readonly ? '' : `<button class="btn-primary btn-sm" onclick="openForm()">${addLabel()}</button>`}`;
       const sub = document.getElementById('subbar');
-      if (sub) sub.innerHTML = mgmtSubbarHtml();
-      const { data, error } = await supabase.from(current).select('*').order(t.order);
-      if (error) { document.getElementById('view').innerHTML = `<div class="empty">${esc(error.message)}</div>`; return; }
+      if (sub) sub.innerHTML = t.readonly ? '' : mgmtSubbarHtml();
+      const { data, error } = await supabase.from(tableName()).select('*').order(t.order, { ascending: !t.orderDesc });
+      if (error) { document.getElementById('view').innerHTML = `<div class="empty">${esc(cnErr(error))}</div>`; return; }
       currentRows = data || [];
       if (current === 'routes' || current === 'checkpoints') await loadCheckpointSummary();
       renderTable();
@@ -1710,16 +2398,27 @@
         let v = r[c.k];
         if (c.ref) v = refCache[c.ref]?.find(x => x.id === v)?.[c.refLabel] ?? v;
         if (v === null || v === undefined) return '';
+        if (c.valueLabels && c.valueLabels[v]) v = c.valueLabels[v];
+        else if (c.format === 'datetime') v = new Date(v).toLocaleString('zh-CN', { hour12: false });
+        else if (c.format === 'date') v = String(v).slice(0, 10);
+        else if (c.format === 'coord') v = Number(v).toFixed(6);
+        else if (c.format === 'km') v = (Number(v) / 1000).toFixed(1) + ' km';
+        else if (c.format === 'duration') {
+          const mins = Math.round(Number(v) / 60);
+          v = mins >= 60 ? `${Math.floor(mins / 60)} 小时 ${mins % 60} 分钟` : `${mins} 分钟`;
+        }
+        else if (c.format === 'speed') v = Number(v).toFixed(1) + ' km/h';
+        else if (c.format === 'meter') v = Math.round(Number(v)) + ' m';
         if (typeof v === 'string') return '"' + v.replace(/"/g, '""') + '"';
         return v;
       }).join(',')).join('\n');
       const blob = new Blob(['\ufeff' + head + '\n' + body], { type: 'text/csv;charset=utf-8' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = current + '.csv';
+      a.download = t.label + '.csv';
       a.click();
       URL.revokeObjectURL(a.href);
-      toast('已导出 CSV', 'ok');
+      toast('已导出表格', 'ok');
     };
 
     function renderTable() {
@@ -1733,7 +2432,8 @@
         else if (mgmtState.routeId) rows = rows.filter(r => String(r.route_id) === String(mgmtState.routeId));
       }
       const q = (document.getElementById('searchInput')?.value || '').trim().toLowerCase();
-      const searchable = t.cols.filter(c => !c.ref || c.ref === 'brands' || c.ref === 'routes');
+      // 关联字段（品牌/路线/用户/徽章）也参与搜索，按显示名匹配
+      const searchable = t.cols;
       currentFiltered = q
         ? rows.filter(r => searchable.some(c => {
             let v = r[c.k];
@@ -1749,6 +2449,7 @@
       if (!slice.length) {
         const narrowed = !!(q || mgmtState.brandId || mgmtState.routeId);
         const msg = q ? '没有匹配「' + esc(q) + '」的记录'
+          : t.readonly ? '暂无记录 · 若确有数据但显示为空，请先在数据库控制台执行 0030_admin_operations.sql 开通管理员只读权限'
           : narrowed ? '当前筛选下暂无记录，可切换筛选或新增'
           : '暂无数据，点右上角「' + addLabel().replace('＋ ', '') + '」添加';
         view.innerHTML = `<div class="empty">${msg}</div>`;
@@ -1760,24 +2461,26 @@
       const head = cols.map(c => `<th>${c.l}</th>`).join('')
         + (current === 'routes' ? '<th>打卡点</th>' : '')
         + (current === 'checkpoints' ? '<th>角色</th>' : '')
-        + '<th>操作</th>';
+        + (t.readonly ? '' : '<th>操作</th>');
       const bodyRows = slice.map(row => {
+        const pkVal = row[t.pk || 'id'];
         const tds = keys.map(k => {
           let v = row[k];
           const col = cols.find(c => c.k === k);
           if (col.ref) v = refCache[col.ref]?.find(r => r.id === v)?.[col.refLabel] ?? v;
-          return `<td>${fmt(v)}</td>`;
+          return `<td>${fmtCell(col, v)}</td>`;
         }).join('');
         const extra = current === 'routes' ? `<td>${cpCell(row)}</td>`
           : (current === 'checkpoints' ? `<td>${cpRole(row)}</td>` : '');
-        const jump = current === 'brands'
-          ? `<button class="btn-ghost btn-sm" onclick="viewBrandModels(${row.id})">查看车型</button>`
+        const jump = t.readonly ? '' : current === 'brands'
+          ? `<button class="btn-ghost btn-sm" onclick="viewBrandModels(${jsArg(pkVal)})">查看车型</button>`
           : current === 'routes'
-          ? `<button class="btn-ghost btn-sm" onclick="openRouteCheckpoints(${row.id})">管理打卡点</button>`
+          ? `<button class="btn-ghost btn-sm" onclick="openRouteCheckpoints(${jsArg(pkVal)})">管理打卡点</button>`
           : '';
-        return `<tr>${tds}${extra}<td><div class="row-actions">${jump}
-          <button class="btn-ghost btn-sm" onclick="openForm(${row.id})">编辑</button>
-          <button class="btn-danger btn-sm" onclick="delRow(${row.id})">删除</button></div></td></tr>`;
+        const ops = t.readonly ? '' : `<td><div class="row-actions">${jump}
+          <button class="btn-ghost btn-sm" onclick="openForm(${jsArg(pkVal)})">编辑</button>
+          <button class="btn-danger btn-sm" onclick="delRow(${jsArg(pkVal)})">删除</button></div></td>`;
+        return `<tr>${tds}${extra}${ops}</tr>`;
       }).join('');
       view.innerHTML = `<div class="card" style="overflow-x:auto"><table class="mgmt" style="min-width:${Math.max(720, keys.length * 104)}px"><thead><tr>${head}</tr></thead><tbody>${bodyRows}</tbody></table></div>
         <div class="pager">
@@ -1811,15 +2514,16 @@
     // ============ 表单 ============
     window.openForm = (id) => {
       const t = TABLES[current];
-      const row = currentRows.find(r => r.id === id) || {};
-      if (!id) {
+      const pk = t.pk || 'id';
+      const row = currentRows.find(r => String(r[pk]) === String(id)) || {};
+      if (id === undefined || id === null || id === '') {
         if (current === 'models' && mgmtState.brandId) row.brand_id = mgmtState.brandId;
         if ((current === 'checkpoints' || current === 'badges') && mgmtState.routeId && mgmtState.routeId !== '__none') {
           row.route_id = mgmtState.routeId;
         }
       }
       const groupHtml = GROUPS.map(g => {
-        const cols = t.cols.filter(c => c.g === g.key);
+        const cols = t.cols.filter(c => c.g === g.key && !c.readonly);
         if (!cols.length) return '';
         const fields = cols.map(c => {
           const val = row[c.k] ?? '';
@@ -1838,13 +2542,20 @@
             field = `<select id="f_${c.k}">${optHtml}</select>`;
           } else if (c.type === 'image') {
             field = imageFieldHtml(c, val);
+          } else if (c.type === 'textarea') {
+            field = `<textarea id="f_${c.k}" rows="6">${esc(val)}</textarea>`;
+            if (c.hint) field += `<div class="hint">${c.hint}</div>`;
+          } else if (c.type === 'date') {
+            const dv = val ? String(val).slice(0, 10) : '';
+            field = `<input type="date" id="f_${c.k}" value="${esc(dv)}">`;
+            if (c.hint) field += `<div class="hint">${c.hint}</div>`;
           } else {
             const input = c.type === 'number' ? `type="number" step="${c.step || 1}"` :
               (c.type === 'datetime' ? 'type="datetime-local"' : 'type="text"');
             field = `<input ${input} id="f_${c.k}" value="${String(val ?? '').replace(/"/g, '&quot;')}">`;
             if (c.hint) field += `<div class="hint">${c.hint}</div>`;
           }
-          return `<div class="${c.type === 'image' ? 'full' : ''}"><label>${c.l}${reqMark}</label>${field}</div>`;
+          return `<div class="${c.type === 'image' || c.type === 'textarea' ? 'full' : ''}"><label>${c.l}${reqMark}</label>${field}</div>`;
         }).join('');
         return `<div class="fgroup"><h4>${g.label}</h4><div class="frow">${fields}</div></div>`;
       }).join('');
@@ -1857,10 +2568,14 @@
         : '';
       document.getElementById('modalBox').innerHTML = `<h3>${id ? '编辑' : '新增'}${t.label}</h3>${geoBlock}${routeHint}${groupHtml}
         <div class="actions"><button class="btn-ghost" onclick="closeModal()">取消</button>
-        <button class="btn-primary" onclick="saveForm(${id ?? 'null'})">保存</button></div>`;
+        <button class="btn-primary" onclick="saveForm(${id === undefined || id === null || id === '' ? 'null' : jsArg(id)})">保存</button></div>`;
       document.getElementById('modal').style.display = 'block';
     };
-    window.closeModal = () => { document.getElementById('modal').style.display = 'none'; };
+    window.closeModal = () => {
+      const m = document.getElementById('modal');
+      m.style.display = 'none';
+      m.classList.remove('dash-detail');
+    };
 
     function imageFieldHtml(c, val) {
       const has = !!val;
@@ -1870,7 +2585,7 @@
           <div class="image-preview-empty" id="prevempty_${c.k}" style="${has ? 'display:none' : ''}">暂无图片</div>
         </div>
         <div class="image-field-body">
-          <input type="text" id="f_${c.k}" value="${String(val ?? '').replace(/"/g, '&quot;')}" placeholder="图片 URL（上传后自动填入，也可直接粘贴）" oninput="onImageUrlInput('${c.k}')">
+          <input type="text" id="f_${c.k}" value="${String(val ?? '').replace(/"/g, '&quot;')}" placeholder="图片地址（上传后自动填入，也可直接粘贴）" oninput="onImageUrlInput('${c.k}')">
           <div class="upload-drop" id="drop_${c.k}"
             ondragover="event.preventDefault();this.classList.add('drag')"
             ondragleave="this.classList.remove('drag')"
@@ -1922,6 +2637,43 @@
       return `<div class="form-hint">🌤️ 天气与 🧭 导航由打卡点推算：起点 = ${startTxt}，终点 = ${endTxt}。${ok ? '✅ 坐标齐全' : '⚠️ 请到「打卡点」补充缺失坐标'}</div>`;
     }
 
+    function isInChina(lat, lng) {
+      return Number.isFinite(lat) && Number.isFinite(lng)
+        && lat >= 0.8293 && lat <= 55.8271
+        && lng >= 72.004 && lng <= 137.8347;
+    }
+
+    function gcjTransformLat(x, y) {
+      let value = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+      value += (20 * Math.sin(6 * x * Math.PI) + 20 * Math.sin(2 * x * Math.PI)) * 2 / 3;
+      value += (20 * Math.sin(y * Math.PI) + 40 * Math.sin(y / 3 * Math.PI)) * 2 / 3;
+      value += (160 * Math.sin(y / 12 * Math.PI) + 320 * Math.sin(y * Math.PI / 30)) * 2 / 3;
+      return value;
+    }
+
+    function gcjTransformLng(x, y) {
+      let value = 300 + x + 2 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+      value += (20 * Math.sin(6 * x * Math.PI) + 20 * Math.sin(2 * x * Math.PI)) * 2 / 3;
+      value += (20 * Math.sin(x * Math.PI) + 40 * Math.sin(x / 3 * Math.PI)) * 2 / 3;
+      value += (150 * Math.sin(x / 12 * Math.PI) + 300 * Math.sin(x / 30 * Math.PI)) * 2 / 3;
+      return value;
+    }
+
+    function wgs84ToGcj02(lat, lng) {
+      if (!isInChina(lat, lng)) return { lat, lng };
+      const a = 6378245.0;
+      const ee = 0.00669342162296594323;
+      let dLat = gcjTransformLat(lng - 105, lat - 35);
+      let dLng = gcjTransformLng(lng - 105, lat - 35);
+      const radLat = lat / 180 * Math.PI;
+      let magic = Math.sin(radLat);
+      magic = 1 - ee * magic * magic;
+      const sqrtMagic = Math.sqrt(magic);
+      dLat = (dLat * 180) / ((a * (1 - ee)) / (magic * sqrtMagic) * Math.PI);
+      dLng = (dLng * 180) / (a / sqrtMagic * Math.cos(radLat) * Math.PI);
+      return { lat: lat + dLat, lng: lng + dLng };
+    }
+
     let geoAbort = null;
     window.geoSearch = async () => {
       const q = (document.getElementById('geoQ')?.value || '').trim();
@@ -1953,14 +2705,16 @@
       const list = window._geoResults || [];
       const p = list[i];
       if (!p) return;
+      const lat = Number(p.lat);
+      const lng = Number(p.lon);
       const nameEl = document.getElementById('f_name');
       if (nameEl && !nameEl.value.trim()) nameEl.value = p.name || '';
       const latEl = document.getElementById('f_lat');
       const lngEl = document.getElementById('f_lng');
-      if (latEl) latEl.value = Number(p.lat).toFixed(6);
-      if (lngEl) lngEl.value = Number(p.lon).toFixed(6);
+      if (latEl) latEl.value = lat.toFixed(6);
+      if (lngEl) lngEl.value = lng.toFixed(6);
       const box = document.getElementById('geoRes');
-      if (box) box.innerHTML = `<div class="geo-picked">已填入：${esc(p.display_name || p.name || '')}（${Number(p.lat).toFixed(5)}, ${Number(p.lon).toFixed(5)}）</div>`;
+      if (box) box.innerHTML = `<div class="geo-picked">已填入 WGS-84 坐标：${esc(p.display_name || p.name || '')}（${lat.toFixed(5)}, ${lng.toFixed(5)}）</div>`;
     };
 
     window.uploadImage = async (k) => {
@@ -2094,7 +2848,7 @@
         contentType: prepared.blob.type || undefined,
         cacheControl: '31536000'
       });
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(cnErr(error));
       return { path, url: publicUrl(bucket, path), name: prepared.name };
     }
 
@@ -2219,6 +2973,15 @@
           }
           v = new Date(v).toISOString();
         }
+        if (c.type === 'date') {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+            if (c.req && v === '') { toast('请填写「' + c.l + '」', 'bad'); return; }
+            payload[c.k] = null;
+            continue;
+          }
+          payload[c.k] = v;
+          continue;
+        }
         if (c.type === 'image') {
           if (v === '') {
             if (c.req) { toast('请上传「' + c.l + '」', 'bad'); return; }
@@ -2231,10 +2994,11 @@
         if (c.req && (v === '' || v === null || v === undefined)) { toast('请填写「' + c.l + '」', 'bad'); return; }
         payload[c.k] = v;
       }
+      const pk = t.pk || 'id';
       const { error } = id
-        ? await supabase.from(current).update(payload).eq('id', id)
-        : await supabase.from(current).insert(payload);
-      if (error) { toast('保存失败: ' + error.message, 'bad'); return; }
+        ? await supabase.from(tableName()).update(payload).eq(pk, id)
+        : await supabase.from(tableName()).insert(payload);
+      if (error) { toast('保存失败：' + cnErr(error), 'bad'); return; }
       closeModal();
       toast('保存成功', 'ok');
       await loadTable();
@@ -2242,8 +3006,9 @@
 
     window.delRow = async (id) => {
       if (!confirm('确认删除这条记录?')) return;
-      const { error } = await supabase.from(current).delete().eq('id', id);
-      if (error) { toast('删除失败: ' + error.message, 'bad'); return; }
+      const t = TABLES[current];
+      const { error } = await supabase.from(tableName()).delete().eq(t.pk || 'id', id);
+      if (error) { toast('删除失败：' + cnErr(error), 'bad'); return; }
       toast('已删除', 'ok');
       await loadTable();
     };
@@ -2251,8 +3016,10 @@
     // ============ 操作日志(只读, 防篡改) ============
     const LOG_TABLE_LABELS = {
       brands: '品牌', models: '车型', routes: '路线', checkpoints: '打卡点', badges: '徽章',
+      moto_rules: '城市限行规则', vehicles: '用户车辆',
+      user_badges: '徽章发放', ride_checkins: '打卡记录',
       trip_plans: '行程计划', ride_presence: '骑行动态', ride_records: '骑行记录',
-      profiles: '用户资料', favorites: '路线收藏', feedback: '用户反馈', incident_reports: '事故记录'
+      profiles: '用户资料', route_favorites: '路线收藏', feedback: '用户反馈', incident_reports: '事故记录'
     };
     let logState = { table: '', action: '', page: 1 };
 
@@ -2264,7 +3031,7 @@
       query = query.range((logState.page - 1) * PAGE_SIZE, logState.page * PAGE_SIZE - 1);
       const { data, error, count } = await query;
       const view = document.getElementById('view');
-      if (error) { view.innerHTML = `<div class="empty">${esc(error.message)}</div>`; return; }
+      if (error) { view.innerHTML = `<div class="empty">${esc(cnErr(error))}</div>`; return; }
       const filterHtml = `<div class="filters">
         <select onchange="logFilterTable(this.value)">
           <option value="">全部内容表</option>
@@ -2281,7 +3048,7 @@
         || `<tr><td colspan="6"><div class="empty">还没有操作记录</div></td></tr>`;
       const pages = Math.max(1, Math.ceil((count || 0) / PAGE_SIZE));
       view.innerHTML = filterHtml + `<div class="card" style="overflow-x:auto"><table><thead><tr>
-        <th>时间</th><th>操作人</th><th>内容表</th><th>动作</th><th>记录 ID</th><th>变更摘要</th>
+        <th>时间</th><th>操作人</th><th>内容表</th><th>动作</th><th>记录编号</th><th>变更摘要</th>
       </tr></thead><tbody>${rows}</tbody></table></div>
       <div class="pager">
         <span>共 ${count || 0} 条</span>
@@ -2344,7 +3111,7 @@
       }
       query = query.range((fbState.page - 1) * PAGE_SIZE, fbState.page * PAGE_SIZE - 1);
       const { data, error, count } = await query;
-      if (error) { view.innerHTML = `<div class="empty">${esc(error.message)}</div>`; return; }
+      if (error) { view.innerHTML = `<div class="empty">${esc(cnErr(error))}</div>`; return; }
       const rows = (data || []).map(fb => {
         const email = fb.user_id ? (fbEmailMap[fb.user_id] || '') : '';
         const userTxt = email ? esc(email)
@@ -2394,9 +3161,9 @@
       const { data, error, count } = await query;
       if (error) {
         const hint = error.code === 'PGRST205'
-          ? `<br>请先在 Supabase SQL Editor 执行 <code>backend/supabase/migrations/0026_incident_reports.sql</code>`
+          ? `<br>请先在数据库控制台执行 <code>backend/supabase/migrations/0026_incident_reports.sql</code>`
           : '';
-        view.innerHTML = `<div class="empty">${esc(error.message)}${hint}</div>`;
+        view.innerHTML = `<div class="empty">${esc(cnErr(error))}${hint}</div>`;
         return;
       }
       const rows = (data || []).map(r => {
@@ -2440,7 +3207,7 @@
       const view = document.getElementById('view');
       const { data, error } = await supabase.rpc('admin_list');
       if (error) {
-        view.innerHTML = `<div class="notice">管理员管理暂不可用（${esc(error.message)}）。<br>请先执行 <code>backend/supabase/migrations/0013_admin_dashboard.sql</code></div>`;
+        view.innerHTML = `<div class="notice">管理员管理暂不可用（${esc(cnErr(error))}）。<br>请先执行 <code>backend/supabase/migrations/0013_admin_dashboard.sql</code></div>`;
         return;
       }
       const me = (await supabase.auth.getUser()).data.user;
@@ -2538,7 +3305,7 @@
       const email = document.getElementById('newAdminEmail').value.trim();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('请输入有效邮箱', 'bad'); return; }
       const { data, error } = await supabase.rpc('admin_grant', { p_email: email });
-      if (error) { toast('授予失败: ' + error.message, 'bad'); return; }
+      if (error) { toast('授予失败：' + cnErr(error), 'bad'); return; }
       toast('已授予管理员: ' + email, 'ok');
       document.getElementById('newAdminEmail').value = '';
       loadAdmins();
@@ -2546,7 +3313,7 @@
     window.revokeAdmin = async (email) => {
       if (!confirm('确认移除管理员 ' + email + '?')) return;
       const { data, error } = await supabase.rpc('admin_revoke', { p_email: email });
-      if (error) { toast('移除失败: ' + error.message, 'bad'); return; }
+      if (error) { toast('移除失败：' + cnErr(error), 'bad'); return; }
       toast('已移除: ' + email, 'ok');
       loadAdmins();
     };
@@ -2558,7 +3325,7 @@
         .select('nickname, is_admin').eq('id', user.id).maybeSingle();
       if (!profile?.is_admin) {
         document.getElementById('whoami').textContent = user.email || user.id;
-        alert('该账号不是管理员。请先在 Supabase SQL Editor 执行:\nupdate profiles set is_admin = true where id = \'' + user.id + '\';');
+        alert('该账号还不是管理员，请先由超级管理员在后台授予管理员权限。');
         await supabase.auth.signOut();
         location.reload();
         return;

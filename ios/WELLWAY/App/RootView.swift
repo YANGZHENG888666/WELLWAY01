@@ -233,7 +233,6 @@ struct DebugNavChoiceLoader: View {
         endName: "国贸",
         distanceM: 12_600,
         elevationM: 120,
-        difficulty: "简单",
         durationMin: 45,
         mapUrl: nil,
         coverImageUrl: nil,
@@ -422,7 +421,8 @@ struct MainTabView: View {
                     vehicleImageUrl: request.vehicleImageUrl,
                     resumeSession: request.resumeSession,
                     center: rideCenter,
-                    connectorTarget: request.connectorTarget
+                    connectorTarget: request.connectorTarget,
+                    pendingExternalMap: request.externalMap
                 )
             }
         }
@@ -451,7 +451,7 @@ struct MainTabView: View {
                     do {
                         let routes: [Route] = try await auth.client
                             .from("routes")
-                            .select("id, name, start_name, end_name, distance_m, elevation_m, difficulty, duration_min, map_url, cover_image_url, province, city")
+                            .select("id, name, start_name, end_name, distance_m, elevation_m, duration_min, map_url, cover_image_url, province, city")
                             .eq("is_active", value: true)
                             .order("id")
                             .execute()
@@ -736,7 +736,6 @@ struct DebugRouteDetailLoader: View {
                         endName: first.endName,
                         distanceM: first.distanceM,
                         elevationM: first.elevationM,
-                        difficulty: first.difficulty,
                         durationMin: first.durationMin,
                         mapUrl: first.mapUrl,
                         coverImageUrl: first.coverImageUrl,
@@ -902,7 +901,6 @@ struct DebugRideSummaryLoader: View {
         endName: "双廊",
         distanceM: 42_100,
         elevationM: 560,
-        difficulty: "简单",
         durationMin: 180,
         mapUrl: nil,
         coverImageUrl: nil,
@@ -1065,10 +1063,18 @@ struct DebugRideShareCardLoader: View {
             // `-sharecardnotrack`：没有轨迹时卡面不留假线，只保留真实有值的指标。
             if LaunchArguments.all.contains("-sharecardnotrack") {
                 image = await RideShareLongCardRenderer.image(
-                    routeName: "长安街夜骑线",
-                    dateText: "11月7日 14:55",
-                    endpoints: "西单 → 建国门",
-                    metrics: [("时长", "14 秒"), ("打卡", "3/3")],
+                    data: RideShareLongCardData(
+                        routeName: "长安街夜骑线",
+                        vehicleName: nil,
+                        dateText: "--",
+                        distanceText: "--",
+                        maxSpeedText: "--",
+                        durationText: "--",
+                        avgSpeedText: "--",
+                        maxAltitudeText: "--",
+                        accelerationText: "--",
+                        avatarStyle: RiderProfileStore.shared.me.avatar
+                    ),
                     coordinates: []
                 )
                 return
@@ -1083,22 +1089,48 @@ struct DebugRideShareCardLoader: View {
                 CLLocationCoordinate2D(latitude: 25.7460, longitude: 100.2050),
                 CLLocationCoordinate2D(latitude: 25.7500, longitude: 100.2100)
             ]
+            let splitPattern: [Double] = [
+                0.72, 0.88, 1.06, 1.22, 1.35, 1.18, 1.05, 0.95,
+                0.84, 0.76, 0.82, 0.98, 1.12, 1.26, 1.36, 1.20,
+                1.08, 0.94, 0.82, 0.74, 0.78, 0.92, 1.04, 1.18
+            ]
+            let splitCount = splitPattern.count
+            let splitDistance = 42_100.0 / Double(splitCount)
+            let baseSplitSeconds = 7_680.0 / Double(splitCount)
+            let sampleSplits = splitPattern.enumerated().map { index, factor in
+                RideSplit(
+                    index: index + 1,
+                    distanceM: splitDistance,
+                    seconds: max(1, Int((baseSplitSeconds * factor).rounded()))
+                )
+            }
+            let sampleVisuals = RideShareLongCardVisualData(
+                splits: sampleSplits,
+                speedProfile: .empty,
+                distanceM: 42_100,
+                durationS: 7_680,
+                maxSpeedKmh: 34.8,
+                avgSpeedKmh: 19.7
+            )
             image = await RideShareLongCardRenderer.image(
-                // -longnames：长名字是分享卡最容易溢出的输入，卡面必须自己截断
-                routeName: LaunchArguments.all.contains("-longnames")
-                    ? "大理古城到双廊的环洱海长距离耐力骑行挑战路线"
-                    : "洱海环湖骑行",
-                // 与 -summary 的示例同一趟骑行：时间、指标、轨迹走向都要一致，
-                // 否则两张截图放在一起评审会以为分享卡画错了线。
-                dateText: "11月5日 18:00",
-                endpoints: "大理古城 → 双廊",
-                metrics: [
-                    ("里程", "42.1 km"),
-                    ("时长", "2:08:00"),
-                    ("均速", "19.7 km/h"),
-                    ("最高速", "34.8 km/h"),
-                    ("爬升", "560 m")
-                ],
+                data: RideShareLongCardData(
+                    // -longnames：长名字是分享卡最容易溢出的输入，卡面必须自己截断
+                    routeName: LaunchArguments.all.contains("-longnames")
+                        ? "大理古城到双廊的环洱海长距离耐力骑行挑战路线"
+                        : "洱海环湖骑行",
+                    vehicleName: "春风 250SR",
+                    // 与 -summary 的示例同一趟骑行：时间、指标、轨迹走向都要一致，
+                    // 否则两张截图放在一起评审会以为分享卡画错了线。
+                    dateText: "2026-11-05 18:00",
+                    distanceText: "42.10",
+                    maxSpeedText: "34.8",
+                    durationText: "02:08:00",
+                    avgSpeedText: "19.7",
+                    maxAltitudeText: "1972.00",
+                    accelerationText: "--",
+                    avatarStyle: RiderProfileStore.shared.me.avatar,
+                    visuals: sampleVisuals
+                ),
                 coordinates: sampleCoordinates
             )
         }
@@ -1348,7 +1380,11 @@ struct DebugGarageHomeLoader: View {
                             routeId: 9001
                         )
                     ],
-                    recentRidesLoaded: true
+                    recentRidesLoaded: true,
+                    frequentDestination: FrequentDestination(
+                        name: "总部基地8区4号楼",
+                        visitCount: 6
+                    )
                     )
                 } else {
                     ProgressView()

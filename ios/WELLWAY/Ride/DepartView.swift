@@ -69,6 +69,8 @@ struct DepartView: View {
     @State private var pendingStartIntent: StartIntent = .prepare
     /// WellWay 内记录时，若用户需要先去路线起点/终点，骑行页要画出这段接驳路线。
     @State private var pendingConnectorTarget: RideConnectorTarget?
+    /// 出发前确认「先记录再打开外部地图」时，交给骑行页在本地定位启动后执行跳转。
+    @State private var pendingExternalMap: PendingExternalMapOpen?
 
     /// 出发页的两条出口，对应思维导图的「准备出发 / 现在出发」
     private enum StartIntent {
@@ -122,13 +124,15 @@ struct DepartView: View {
     /// 通过全局覆盖层展示导航方式选择(盖住 Tab 栏，避开 iOS 26 浮动 sheet 底部留白)
     private func presentNavChoice() {
         guard let item = selectedItem else { return }
+        navChoice.clearPendingExternalMap()
+        pendingExternalMap = nil
         navChoice.route = item.route
         navChoice.onWellway = { target in beginInAppRide(connectorTarget: target) }
         let cps = checkpoints(for: item)
-        navChoice.startLat = cps.first?.lat
-        navChoice.startLng = cps.first?.lng
-        navChoice.endLat = cps.last?.lat
-        navChoice.endLng = cps.last?.lng
+        navChoice.startLat = cps.first?.wgsLatLng?.lat
+        navChoice.startLng = cps.first?.wgsLatLng?.lng
+        navChoice.endLat = cps.last?.wgsLatLng?.lat
+        navChoice.endLng = cps.last?.wgsLatLng?.lng
         navChoice.currentLat = nil
         navChoice.currentLng = nil
         // 出发前若人不在起点/终点附近，定位完成后先让用户选择导航目标，
@@ -141,8 +145,10 @@ struct DepartView: View {
     }
 
     private func beginInAppRide(connectorTarget: RideConnectorTarget? = nil) {
+        let externalMap = navChoice.takePendingExternalMap()
         let status = CLLocationManager().authorizationStatus
         guard status != .denied, status != .restricted else {
+            pendingExternalMap = nil
             showLocationRequired = true
             return
         }
@@ -154,10 +160,12 @@ struct DepartView: View {
                 vehicleId: defaultVehicle?.id,
                 vehicleName: defaultVehicle?.name,
                 vehicleImageUrl: defaultVehicle?.imageUrl,
-                connectorTarget: connectorTarget
+                connectorTarget: connectorTarget,
+                externalMap: externalMap
             )
             return
         }
+        pendingExternalMap = externalMap
         showRiding = true
     }
 
@@ -293,7 +301,8 @@ struct DepartView: View {
                     vehicleId: defaultVehicle?.id,
                     vehicleName: defaultVehicle?.name,
                     vehicleImageUrl: defaultVehicle?.imageUrl,
-                    connectorTarget: pendingConnectorTarget
+                    connectorTarget: pendingConnectorTarget,
+                    pendingExternalMap: pendingExternalMap
                 )
             }
         }
@@ -330,7 +339,7 @@ struct DepartView: View {
             buttons: [
                 WellwayDialogButton(title: "导航到路线终点", role: .primary) {
                     let kind = navChoice.lastExternalKind ?? "amap"
-                    navChoice.openExternalMap(kind: kind, toStart: false)
+                    navChoice.stageExternalMapAfterRecording(kind: kind, toStart: false)
                     navChoice.onWellway?(nil)
                 }
             ],
@@ -806,7 +815,7 @@ struct DepartView: View {
     }
 
     /// 叠在路线缩略图底部的名称与元信息。
-    /// 起终点和「地区 · 距离 · 难度」合并成一行，比旧版图下三行少一大截，
+    /// 起终点和「地区 · 距离」合并成一行，比旧版图下三行少一大截，
     /// 同时在视觉上把路线卡变成一个完整的封面，而不是图片加说明文字。
     private func routeCardInfo(_ route: Route) -> some View {
         VStack(alignment: .leading, spacing: isShortScreen ? 4 : 5) {
@@ -841,7 +850,7 @@ struct DepartView: View {
         .padding(.bottom, isShortScreen ? 10 : 12)
     }
 
-    /// 卡片副标题与路线列表保持一致：地区 · 距离 · 难度
+    /// 卡片副标题与路线列表保持一致：地区 · 距离
     private func routeMeta(_ route: Route, spoken: Bool = false) -> String {
         let province = route.province?.trimmingCharacters(in: .whitespaces) ?? ""
         let city = route.city?.trimmingCharacters(in: .whitespaces) ?? ""
@@ -856,13 +865,13 @@ struct DepartView: View {
         // 「公里」只出现在读屏文案里。
         let distance = (km == km.rounded() ? String(format: "%.0f", km) : String(format: "%.1f", km))
             + (spoken ? " 公里" : " km")
-        let parts = [place, distance, route.difficulty]
+        let parts = [place, distance]
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         return parts.joined(separator: spoken ? "，" : "  ")
     }
 
     /// 读屏用路线卡文案。屏幕上的「·」会被念成停顿、「km」会被念成字母，
-    /// 所以整卡合成一句：名称，起点 x，终点 y，地区，9.8 公里，简单。
+    /// 所以整卡合成一句：名称，起点 x，终点 y，地区，9.8 公里。
     private func routeAccessibilityLabel(_ route: Route) -> String {
         var parts = [route.name]
         if let start = route.startName?.trimmingCharacters(in: .whitespaces), !start.isEmpty {
@@ -1053,11 +1062,7 @@ struct DepartView: View {
         if LaunchArguments.all.contains("-departnocoords") { return false }
         #endif
         guard let item = selectedItem else { return false }
-        return checkpoints(for: item).compactMap { checkpoint -> CLLocationCoordinate2D? in
-            guard let lat = checkpoint.lat, let lng = checkpoint.lng,
-                  lat != 0, lng != 0 else { return nil }
-            return CLLocationCoordinate2D(latitude: lat, longitude: lng)
-        }.count >= 2
+        return checkpoints(for: item).compactMap { $0.wgsCoordinate }.count >= 2
     }
 
     // MARK: - 数据
@@ -1086,7 +1091,7 @@ struct DepartView: View {
             let client = auth.client
             let loadedRoutes: [Route] = try await client
                 .from("routes")
-                .select("id, name, start_name, end_name, distance_m, elevation_m, difficulty, duration_min, map_url, cover_image_url, province, city")
+                .select("id, name, start_name, end_name, distance_m, elevation_m, duration_min, map_url, cover_image_url, province, city")
                 .eq("is_active", value: true)
                 .order("id")
                 .execute()
@@ -1616,10 +1621,7 @@ struct DepartView: View {
     private func routePathCoordinates(_ checkpoints: [Checkpoint]) -> [CLLocationCoordinate2D] {
         checkpoints
             .sorted { $0.seq < $1.seq }
-            .compactMap { checkpoint in
-                guard let lat = checkpoint.lat, let lng = checkpoint.lng else { return nil }
-                return CLLocationCoordinate2D(latitude: lat, longitude: lng)
-            }
+            .compactMap { $0.wgsCoordinate }
     }
 
     /// 将当前位置投影到路线折线，按折线长度比例换算成后台维护的路线里程。
@@ -1684,9 +1686,11 @@ struct DepartView: View {
         from origin: CLLocationCoordinate2D,
         to destination: CLLocationCoordinate2D
     ) async -> Double? {
+        let mapOrigin = GeoCoordinate.wgs84ToGCJ02(origin)
+        let mapDestination = GeoCoordinate.wgs84ToGCJ02(destination)
         let request = MKDirections.Request()
-        request.source = MKMapItem(placemark: MKPlacemark(coordinate: origin))
-        request.destination = MKMapItem(placemark: MKPlacemark(coordinate: destination))
+        request.source = MKMapItem(placemark: MKPlacemark(coordinate: mapOrigin))
+        request.destination = MKMapItem(placemark: MKPlacemark(coordinate: mapDestination))
         request.transportType = .automobile
         do {
             let response = try await MKDirections(request: request).calculate()
@@ -1862,17 +1866,17 @@ private enum DepartPreviewData {
     static let routes: [Route] = [
         Route(
             id: 9001, name: "洱海环湖", startName: "才村码头", endName: "双廊观景台",
-            distanceM: 8_240, elevationM: 120, difficulty: "简单", durationMin: 60,
+            distanceM: 8_240, elevationM: 120, durationMin: 60,
             mapUrl: nil, coverImageUrl: nil, province: "云南", city: "大理"
         ),
         Route(
             id: 9002, name: "环滇池绿道", startName: "海埂公园", endName: "捞鱼河湿地",
-            distanceM: 32_000, elevationM: 60, difficulty: "中等", durationMin: 150,
+            distanceM: 32_000, elevationM: 60, durationMin: 150,
             mapUrl: nil, coverImageUrl: nil, province: "云南", city: "昆明"
         ),
         Route(
             id: 9003, name: "西山盘山线", startName: "高峣", endName: "龙门",
-            distanceM: 12_600, elevationM: 480, difficulty: "困难", durationMin: 90,
+            distanceM: 12_600, elevationM: 480, durationMin: 90,
             mapUrl: nil, coverImageUrl: nil, province: "云南", city: "昆明"
         )
     ]

@@ -3,7 +3,6 @@ import UIKit
 import CoreLocation
 import Combine
 import MapKit
-import CoreImage
 
 /// 首页车辆卡片的骑行统计(总里程/次数/时长),无数据时隐藏
 struct RideStats {
@@ -12,6 +11,767 @@ struct RideStats {
     var totalSeconds: Int = 0
     var totalMinutes: Int { totalSeconds / 60 }
     var hasData: Bool { rideCount > 0 }
+}
+
+// MARK: - 常去目的地详情
+
+/// 目的地变量指向的路线详情。只展示真实规划路线与匿名聚合的历史相遇，
+/// 不展示任何骑手身份、头像、名单或实时位置。
+private struct DestinationRouteResult {
+    let source: CLLocationCoordinate2D
+    let destination: CLLocationCoordinate2D
+    let coordinates: [CLLocationCoordinate2D]
+    let distanceM: CLLocationDistance
+    let expectedTravelTime: TimeInterval
+}
+
+private enum DestinationRouteFailure: Error {
+    case locationUnavailable
+    case destinationUnavailable
+    case directionsUnavailable
+
+    var message: String {
+        switch self {
+        case .locationUnavailable:
+            return "无法获取当前位置，请开启定位权限后重试"
+        case .destinationUnavailable:
+            return "无法定位这个目的地，请稍后重试"
+        case .directionsUnavailable:
+            return "暂时无法规划到这里的路线，请稍后重试"
+        }
+    }
+}
+
+private struct DestinationRideEncounterRecord: Identifiable {
+    let ride: DestinationHistoryRide
+    let isCurrentTimeSlot: Bool
+    let totalCount: Int
+    let sameCount: Int
+    let oppositeCount: Int
+
+    var id: UUID { ride.id }
+}
+
+private struct DestinationEncounterSummary {
+    let records: [DestinationRideEncounterRecord]
+    let windowRideCount: Int
+    let encounterRideCount: Int
+    let totalCount: Int
+    let sameCount: Int
+    let oppositeCount: Int
+
+    var averagePerRide: Double {
+        guard encounterRideCount > 0 else { return 0 }
+        return Double(totalCount) / Double(encounterRideCount)
+    }
+}
+
+private struct FrequentDestinationDetailView: View {
+    let request: DestinationRouteRequest
+
+    @State private var referenceDate: Date
+    @State private var isLoading = true
+    @State private var errorMessage: String?
+    @State private var routeResult: DestinationRouteResult?
+    @AppStorage(WellwayMapLayer.storageKey) private var mapLayerRawValue = WellwayMapLayer.standard.rawValue
+    @State private var routeRevision = 0
+    @State private var mapFitToken = 0
+    @State private var reloadToken = 0
+
+    private var mapLayer: WellwayMapLayer {
+        WellwayMapLayer(rawValue: mapLayerRawValue) ?? .standard
+    }
+
+    private let destinationAccent = Color(red: 0.04, green: 0.52, blue: 1.0)
+
+    init(request: DestinationRouteRequest) {
+        self.request = request
+        _referenceDate = State(initialValue: Date())
+    }
+
+    var body: some View {
+        let summary = encounterSummary
+
+        VStack(spacing: 0) {
+            DesignPageHeader(title: "常去目的地", background: Theme.background)
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 16) {
+                    routeMapCard
+
+                    if let routeResult {
+                        routeSummaryCard(routeResult)
+                    }
+
+                    encounterSummaryCard(summary)
+                    historyRidesCard(summary)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 40)
+            }
+        }
+        .background(Theme.background)
+        .ignoresSafeArea(edges: .top)
+        .toolbar(.hidden, for: .navigationBar)
+        .hidesAppTabBar()
+        .task(id: "\(request.id)-\(reloadToken)") {
+            await loadRoute()
+        }
+    }
+
+    // MARK: 地图与路线
+
+    @ViewBuilder
+    private var routeMapCard: some View {
+        if let routeResult {
+            ZStack(alignment: .topTrailing) {
+                FrequentDestinationRouteMap(
+                    coordinates: routeResult.coordinates,
+                    source: routeResult.source,
+                    destination: routeResult.destination,
+                    destinationTitle: request.destinationName,
+                    layer: mapLayer,
+                    routeKey: routeRevision,
+                    fitToken: mapFitToken
+                )
+                .frame(height: 272)
+
+                mapLayerPicker
+                    .padding(12)
+
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        Button {
+                            Haptics.selection()
+                            mapFitToken += 1
+                        } label: {
+                            Image(systemName: "scope")
+                                .font(.system(size: 15, weight: .semibold))
+                        }
+                        .buttonStyle(WellwayIconButtonStyle(surface: .solidWhite, size: 40))
+                        .accessibilityLabel("回到路线全览")
+                    }
+                }
+                .padding(12)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Radius.media, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.media, style: .continuous)
+                    .stroke(Theme.cardStroke, lineWidth: 1)
+            }
+            .shadow(color: Color.black.opacity(0.05), radius: 12, y: 4)
+        } else {
+            VStack(spacing: 12) {
+                if isLoading {
+                    ProgressView()
+                        .tint(Theme.textPrimary)
+                    Text("正在获取当前位置并规划路线")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("使用真实地图与道路导航数据")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.textSecondary)
+                } else {
+                    Image(systemName: "location.slash")
+                        .font(.system(size: 25, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                        .accessibilityHidden(true)
+                    Text("路线暂时不可用")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text(errorMessage ?? "请稍后重试")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 28)
+                    Button("重新获取") {
+                        Haptics.tap()
+                        reloadToken += 1
+                    }
+                    .buttonStyle(WellwayButtonStyle(.secondary, size: .medium))
+                    .frame(maxWidth: 168)
+                    .padding(.top, 4)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 272)
+            .background(Theme.card)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.media, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.media, style: .continuous)
+                    .stroke(Theme.cardStroke, lineWidth: 1)
+            }
+        }
+    }
+
+    private var mapLayerPicker: some View {
+        HStack(spacing: 2) {
+            ForEach(WellwayMapLayer.allCases) { layer in
+                Button {
+                    guard mapLayer != layer else { return }
+                    Haptics.selection()
+                    mapLayerRawValue = layer.rawValue
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: layer.icon)
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(layer.title)
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(mapLayer == layer ? Color.white : Theme.textPrimary)
+                    .padding(.horizontal, 9)
+                    .frame(height: 32)
+                    .background {
+                        if mapLayer == layer {
+                            Capsule().fill(Theme.textPrimary)
+                        }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(layer.title)地图")
+                .accessibilityAddTraits(mapLayer == layer ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay {
+            Capsule().stroke(Color.white.opacity(0.7), lineWidth: 1)
+        }
+    }
+
+    private func routeSummaryCard(_ result: DestinationRouteResult) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("从当前位置前往")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                    Text(request.destinationName)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(destinationAccent)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                WellwayNavArrow()
+                    .frame(width: 19, height: 18)
+                    .foregroundStyle(Theme.textPrimary)
+                    .padding(10)
+                    .background(Theme.bandBackground, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+                    .accessibilityHidden(true)
+            }
+
+            HStack(alignment: .top, spacing: 0) {
+                routeMetric(title: "预计用时", value: driveDurationText(result.expectedTravelTime))
+                Spacer(minLength: 10)
+                routeMetric(title: "路线距离", value: distanceText(result.distanceM))
+                Spacer(minLength: 10)
+                routeMetric(title: "历史到访", value: "\(max(1, request.visitCount)) 次")
+            }
+        }
+        .padding(18)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+                .stroke(Theme.cardStroke, lineWidth: 1)
+        }
+    }
+
+    private func routeMetric(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Theme.textSecondary)
+            Text(value)
+                .font(NumericType.display(17, bold: true))
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: 历史相遇统计
+
+    private func encounterSummaryCard(_ summary: DestinationEncounterSummary) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .center, spacing: 8) {
+                Text("这个时段的相遇记录")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                Spacer(minLength: 4)
+                Text("历史统计 · 非实时")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(Theme.bandBackground, in: Capsule())
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("\(summary.totalCount)")
+                    .font(NumericType.display(34, bold: true))
+                    .foregroundStyle(Theme.textPrimary)
+                Text("次相遇")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                Spacer(minLength: 8)
+                if summary.encounterRideCount > 0 {
+                    Text(String(format: "平均 %.1f 次/次骑行", summary.averagePerRide))
+                        .font(NumericType.display(11.5, bold: false))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+
+            HStack(spacing: 8) {
+                encounterMetric(title: "该时段骑行", value: "\(summary.windowRideCount)")
+                encounterMetric(title: "同向", value: "\(summary.sameCount)")
+                encounterMetric(title: "对向", value: "\(summary.oppositeCount)")
+            }
+
+            Text(summary.encounterRideCount > 0
+                 ? "基于 \(summary.encounterRideCount) 次当前时段的历史骑行。仅展示聚合次数，不展示骑手身份或实时位置。"
+                 : "当前时段前后 2 小时内暂无可参考的历史骑行。仅展示聚合次数，不展示骑手身份或实时位置。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(18)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+                .stroke(Theme.cardStroke, lineWidth: 1)
+        }
+    }
+
+    private func encounterMetric(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            Text(value)
+                .font(NumericType.display(18, bold: true))
+                .foregroundStyle(Theme.textPrimary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+        .background(Theme.bandBackground, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+    }
+
+    // MARK: 历史骑行
+
+    private func historyRidesCard(_ summary: DestinationEncounterSummary) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("历史骑行记录")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                Spacer()
+                Text("\(summary.records.count) 次")
+                    .font(NumericType.display(12, bold: false))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+
+            if summary.records.isEmpty {
+                DesignEmptyState(
+                    icon: "clock.arrow.circlepath",
+                    title: "暂无历史骑行",
+                    message: "完成去往这里的骑行后，会在这里汇总该时段的历史相遇次数。"
+                )
+                .padding(.vertical, 12)
+            } else {
+                VStack(spacing: 10) {
+                    ForEach(summary.records) { record in
+                        historyRideRow(record)
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+                .stroke(Theme.cardStroke, lineWidth: 1)
+        }
+    }
+
+    private func historyRideRow(_ record: DestinationRideEncounterRecord) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                Text("\(RideEncounterFormat.dateLine(record.ride.startedAt)) · \(RideEncounterFormat.clock(record.ride.startedAt))")
+                    .font(NumericType.display(12, bold: false))
+                    .foregroundStyle(Theme.textSecondary)
+                if record.isCurrentTimeSlot {
+                    Text("此刻")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Theme.successText)
+                        .padding(.horizontal, 7)
+                        .frame(height: 22)
+                        .background(Theme.success.opacity(0.12), in: Capsule())
+                }
+                Spacer(minLength: 4)
+                Text("相遇 \(record.totalCount) 次")
+                    .font(NumericType.display(12.5, bold: true))
+                    .foregroundStyle(Theme.textPrimary)
+            }
+
+            Text(record.ride.routeName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                 ? record.ride.routeName!
+                 : "骑行记录")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+
+            HStack(spacing: 6) {
+                historyTag(title: "同向 \(record.sameCount)")
+                historyTag(title: "对向 \(record.oppositeCount)")
+                if record.ride.distanceM > 0 {
+                    historyTag(title: distanceText(CLLocationDistance(record.ride.distanceM)))
+                }
+            }
+        }
+        .padding(13)
+        .background(Theme.bandBackground, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+    }
+
+    private func historyTag(title: String) -> some View {
+        Text(title)
+            .font(NumericType.display(11, bold: false))
+            .foregroundStyle(Theme.textSecondary)
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(Color.white, in: Capsule())
+    }
+
+    // MARK: 数据与计算
+
+    private var encounterSummary: DestinationEncounterSummary {
+        let calendar = Calendar.current
+        let nowParts = calendar.dateComponents([.hour, .minute], from: referenceDate)
+        let nowMinutes = (nowParts.hour ?? 0) * 60 + (nowParts.minute ?? 0)
+
+        let sortedRides = request.historyRides.sorted { $0.startedAt > $1.startedAt }
+        let records: [DestinationRideEncounterRecord] = sortedRides.map { ride in
+            let parts = calendar.dateComponents([.hour, .minute], from: ride.startedAt)
+            let rideMinutes = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+            let rawGap = abs(nowMinutes - rideMinutes)
+            let gap = min(rawGap, 1_440 - rawGap)
+            let durationS: Int
+            if let seconds = ride.durationS, seconds > 0 {
+                durationS = max(120, seconds)
+            } else {
+                durationS = max(600, (ride.routeDurationMin ?? 30) * 60)
+            }
+            let distanceM = ride.distanceM > 0 ? ride.distanceM : (ride.routeDistanceM ?? 0)
+            let moments = RideEncounterFactory.moments(
+                routeId: ride.routeId,
+                rideId: ride.id,
+                distanceM: distanceM,
+                durationS: durationS
+            )
+            return DestinationRideEncounterRecord(
+                ride: ride,
+                isCurrentTimeSlot: gap <= 120,
+                totalCount: moments.count,
+                sameCount: moments.filter { $0.direction == .same }.count,
+                oppositeCount: moments.filter { $0.direction == .opposite }.count
+            )
+        }
+
+        let windowRecords = records.filter(\.isCurrentTimeSlot)
+        let encounterRecords = windowRecords.filter { $0.totalCount > 0 }
+        return DestinationEncounterSummary(
+            records: records,
+            windowRideCount: windowRecords.count,
+            encounterRideCount: encounterRecords.count,
+            totalCount: windowRecords.reduce(0) { $0 + $1.totalCount },
+            sameCount: windowRecords.reduce(0) { $0 + $1.sameCount },
+            oppositeCount: windowRecords.reduce(0) { $0 + $1.oppositeCount }
+        )
+    }
+
+    @MainActor
+    private func loadRoute() async {
+        isLoading = true
+        errorMessage = nil
+        routeResult = nil
+
+        do {
+            let source: CLLocationCoordinate2D
+            if let knownSource = request.sourceCoordinate {
+                source = knownSource
+            } else {
+                let fetcher = OneShotLocationFetcher()
+                guard let location = await fetcher.fetchLocation() else {
+                    throw DestinationRouteFailure.locationUnavailable
+                }
+                source = location.coordinate
+            }
+            try Task.checkCancellation()
+
+            let destination: CLLocationCoordinate2D
+            if let knownDestination = request.destinationCoordinate {
+                destination = knownDestination
+            } else {
+                guard let coordinate = await GeocodingService.coordinates(for: request.destinationName) else {
+                    throw DestinationRouteFailure.destinationUnavailable
+                }
+                destination = coordinate
+            }
+            try Task.checkCancellation()
+
+            let mapSource = GeoCoordinate.wgs84ToGCJ02(source)
+            let mapDestination = GeoCoordinate.wgs84ToGCJ02(destination)
+            let directionsRequest = MKDirections.Request()
+            directionsRequest.source = MKMapItem(placemark: MKPlacemark(coordinate: mapSource))
+            directionsRequest.destination = MKMapItem(placemark: MKPlacemark(coordinate: mapDestination))
+            directionsRequest.transportType = .automobile
+            directionsRequest.requestsAlternateRoutes = false
+
+            let response = try await MKDirections(request: directionsRequest).calculate()
+            try Task.checkCancellation()
+            guard let route = response.routes.first,
+                  route.polyline.pointCount >= 2 else {
+                throw DestinationRouteFailure.directionsUnavailable
+            }
+
+            let pointCount = route.polyline.pointCount
+            var coordinates = Array(
+                repeating: CLLocationCoordinate2D(latitude: 0, longitude: 0),
+                count: pointCount
+            )
+            route.polyline.getCoordinates(
+                &coordinates,
+                range: NSRange(location: 0, length: pointCount)
+            )
+            guard coordinates.count >= 2 else {
+                throw DestinationRouteFailure.directionsUnavailable
+            }
+
+            routeResult = DestinationRouteResult(
+                source: mapSource,
+                destination: mapDestination,
+                coordinates: coordinates,
+                distanceM: route.distance,
+                expectedTravelTime: route.expectedTravelTime
+            )
+            routeRevision += 1
+            mapFitToken += 1
+            isLoading = false
+        } catch is CancellationError {
+            return
+        } catch let failure as DestinationRouteFailure {
+            guard !Task.isCancelled else { return }
+            errorMessage = failure.message
+            isLoading = false
+        } catch {
+            guard !Task.isCancelled else { return }
+            errorMessage = DestinationRouteFailure.directionsUnavailable.message
+            isLoading = false
+        }
+    }
+
+    private func driveDurationText(_ seconds: TimeInterval) -> String {
+        let minutes = max(1, Int(ceil(seconds / 60)))
+        if minutes >= 60 {
+            let hours = minutes / 60
+            let remainder = minutes % 60
+            return remainder == 0 ? "\(hours) 小时" : "\(hours) 小时 \(remainder) 分钟"
+        }
+        return "\(minutes) 分钟"
+    }
+
+    private func distanceText(_ meters: CLLocationDistance) -> String {
+        if meters >= 1_000 {
+            return String(format: "%.1f 公里", meters / 1_000)
+        }
+        return "\(max(1, Int(meters.rounded()))) 米"
+    }
+}
+
+// MARK: - 目的地真实路线地图
+
+private final class DestinationMapMarker: NSObject, MKAnnotation {
+    @objc dynamic var coordinate: CLLocationCoordinate2D
+    var title: String?
+    let symbolName: String
+    let tintColor: UIColor
+
+    init(coordinate: CLLocationCoordinate2D, symbolName: String, tintColor: UIColor) {
+        self.coordinate = coordinate
+        self.symbolName = symbolName
+        self.tintColor = tintColor
+    }
+}
+
+private struct FrequentDestinationRouteMap: UIViewRepresentable {
+    let coordinates: [CLLocationCoordinate2D]
+    let source: CLLocationCoordinate2D
+    let destination: CLLocationCoordinate2D
+    let destinationTitle: String
+    let layer: WellwayMapLayer
+    let routeKey: Int
+    let fitToken: Int
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> MKMapView {
+        let map = MKMapView(frame: .zero)
+        map.delegate = context.coordinator
+        map.showsCompass = false
+        map.showsScale = false
+        map.showsUserLocation = false
+        map.isRotateEnabled = false
+        map.isPitchEnabled = false
+        map.setRegion(
+            MKCoordinateRegion(
+                center: source,
+                span: MKCoordinateSpan(latitudeDelta: 0.04, longitudeDelta: 0.04)
+            ),
+            animated: false
+        )
+        context.coordinator.applyLayer(layer, to: map)
+        return map
+    }
+
+    func updateUIView(_ map: MKMapView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.applyLayerIfNeeded(layer, to: map)
+        context.coordinator.applyRouteIfNeeded(
+            coordinates: coordinates,
+            source: source,
+            destination: destination,
+            destinationTitle: destinationTitle,
+            routeKey: routeKey,
+            on: map
+        )
+        context.coordinator.fitIfNeeded(fitToken: fitToken, on: map)
+    }
+
+    final class Coordinator: NSObject, MKMapViewDelegate {
+        var parent: FrequentDestinationRouteMap
+        private var appliedLayer: WellwayMapLayer?
+        private var appliedRouteKey = Int.min
+        private var appliedFitToken = Int.min
+        private var routeOutline: MKPolyline?
+        private var routeLine: MKPolyline?
+
+        init(_ parent: FrequentDestinationRouteMap) {
+            self.parent = parent
+        }
+
+        func applyLayerIfNeeded(_ layer: WellwayMapLayer, to map: MKMapView) {
+            guard appliedLayer != layer else { return }
+            applyLayer(layer, to: map)
+        }
+
+        func applyLayer(_ layer: WellwayMapLayer, to map: MKMapView) {
+            appliedLayer = layer
+            map.preferredConfiguration = layer.mapConfiguration
+            map.overrideUserInterfaceStyle = layer.interfaceStyle
+        }
+
+        func applyRouteIfNeeded(
+            coordinates: [CLLocationCoordinate2D],
+            source: CLLocationCoordinate2D,
+            destination: CLLocationCoordinate2D,
+            destinationTitle: String,
+            routeKey: Int,
+            on map: MKMapView
+        ) {
+            guard routeKey != appliedRouteKey else { return }
+            appliedRouteKey = routeKey
+
+            if let routeOutline { map.removeOverlay(routeOutline) }
+            if let routeLine { map.removeOverlay(routeLine) }
+            map.removeAnnotations(map.annotations)
+
+            guard coordinates.count >= 2 else {
+                routeOutline = nil
+                routeLine = nil
+                return
+            }
+
+            let outline = MKPolyline(coordinates: coordinates, count: coordinates.count)
+            let line = MKPolyline(coordinates: coordinates, count: coordinates.count)
+            routeOutline = outline
+            routeLine = line
+            map.addOverlay(outline, level: .aboveRoads)
+            map.addOverlay(line, level: .aboveRoads)
+
+            let originMarker = DestinationMapMarker(
+                coordinate: source,
+                symbolName: "location.fill",
+                tintColor: UIColor(Theme.textPrimary)
+            )
+            let destinationMarker = DestinationMapMarker(
+                coordinate: destination,
+                symbolName: "flag.checkered",
+                tintColor: UIColor(red: 0.04, green: 0.52, blue: 1.0, alpha: 1)
+            )
+            destinationMarker.title = destinationTitle
+            map.addAnnotations([originMarker, destinationMarker])
+        }
+
+        func fitIfNeeded(fitToken: Int, on map: MKMapView) {
+            guard fitToken != appliedFitToken else { return }
+            let isInitialFit = appliedFitToken == Int.min
+            appliedFitToken = fitToken
+            guard let routeLine else { return }
+
+            var rect = routeLine.boundingMapRect
+            if rect.width < 400 || rect.height < 400 {
+                rect = rect.insetBy(dx: -600, dy: -600)
+            }
+            map.setVisibleMapRect(
+                rect,
+                edgePadding: UIEdgeInsets(top: 64, left: 36, bottom: 64, right: 36),
+                animated: !isInitialFit
+            )
+        }
+
+        func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            guard let polyline = overlay as? MKPolyline else {
+                return MKOverlayRenderer(overlay: overlay)
+            }
+            let renderer = MKPolylineRenderer(polyline: polyline)
+            renderer.lineCap = .round
+            renderer.lineJoin = .round
+            if (overlay as? MKPolyline) === routeOutline {
+                renderer.strokeColor = UIColor.white.withAlphaComponent(0.96)
+                renderer.lineWidth = 9
+            } else {
+                renderer.strokeColor = UIColor(Theme.routeSignal)
+                renderer.lineWidth = 5.5
+            }
+            return renderer
+        }
+
+        func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            guard let marker = annotation as? DestinationMapMarker else { return nil }
+            let reuseIdentifier = "destination-marker"
+            let view = (mapView.dequeueReusableAnnotationView(withIdentifier: reuseIdentifier) as? MKMarkerAnnotationView)
+                ?? MKMarkerAnnotationView(annotation: marker, reuseIdentifier: reuseIdentifier)
+            view.annotation = marker
+            view.markerTintColor = marker.tintColor
+            view.glyphImage = UIImage(systemName: marker.symbolName)
+            view.glyphTintColor = .white
+            view.titleVisibility = .hidden
+            view.subtitleVisibility = .hidden
+            view.displayPriority = .required
+            view.animatesWhenAdded = false
+            return view
+        }
+    }
 }
 
 /// 最近骑行条目(车库首页展示)
@@ -40,62 +800,85 @@ struct RecentRide: Identifiable {
     }
 }
 
-/// 首页缩略地图的图层。默认黑白：底图退到背景，位置点与片区胶囊才是信息主体。
-/// 标准图层适合看道路与地名，卫星图层适合确认实际地形和建筑。
-private enum NearbyMapLayer: String, CaseIterable, Identifiable {
-    case monochrome
-    case standard
-    case satellite
+/// 由历史骑行推断出的「这个时间通常去哪里」。
+/// 只保存聚合后的目的地名与到访次数，不包含任何其他用户的身份或位置。
+struct DestinationHistoryRide: Hashable, Identifiable {
+    let id: UUID
+    let routeId: Int
+    let routeName: String?
+    let startedAt: Date
+    let distanceM: Int
+    let durationS: Int?
+    let routeDistanceM: Int?
+    let routeDurationMin: Int?
+}
 
-    var id: String { rawValue }
+struct FrequentDestination: Equatable {
+    let name: String
+    let visitCount: Int
+    var latitude: Double? = nil
+    var longitude: Double? = nil
+    var routeIds: [Int] = []
+    var historyRides: [DestinationHistoryRide] = []
+}
 
-    var title: String {
-        switch self {
-        case .monochrome: return "黑白"
-        case .standard: return "标准"
-        case .satellite: return "卫星"
-        }
+/// 点击首页「若此时前往 目的地」后带进详情页的参数。
+/// 只包含用户自己的目的地、路线与匿名聚合历史，不包含任何其他骑手身份。
+struct DestinationRouteRequest: Hashable, Identifiable {
+    let id: String
+    let destinationName: String
+    let latitude: Double?
+    let longitude: Double?
+    let visitCount: Int
+    let routeIds: [Int]
+    let historyRides: [DestinationHistoryRide]
+    let sourceLatitude: Double?
+    let sourceLongitude: Double?
+
+    init(
+        id: String = UUID().uuidString,
+        destinationName: String,
+        latitude: Double?,
+        longitude: Double?,
+        visitCount: Int,
+        routeIds: [Int],
+        historyRides: [DestinationHistoryRide],
+        sourceLatitude: Double? = nil,
+        sourceLongitude: Double? = nil
+    ) {
+        self.id = id
+        self.destinationName = destinationName
+        self.latitude = latitude
+        self.longitude = longitude
+        self.visitCount = visitCount
+        self.routeIds = routeIds
+        self.historyRides = historyRides
+        self.sourceLatitude = sourceLatitude
+        self.sourceLongitude = sourceLongitude
     }
 
-    var icon: String {
-        switch self {
-        case .monochrome: return "circle.lefthalf.filled"
-        case .standard: return "map"
-        case .satellite: return "globe.asia.australia.fill"
-        }
+    var sourceCoordinate: CLLocationCoordinate2D? {
+        guard let sourceLatitude, let sourceLongitude,
+              sourceLatitude.isFinite, sourceLongitude.isFinite else { return nil }
+        return CLLocationCoordinate2D(latitude: sourceLatitude, longitude: sourceLongitude)
     }
 
-    var mapStyle: MapStyle {
-        switch self {
-        case .monochrome:
-            return .standard(
-                elevation: .flat,
-                emphasis: .muted,
-                pointsOfInterest: .excludingAll,
-                showsTraffic: false
-            )
-        case .standard:
-            return .standard(
-                elevation: .flat,
-                emphasis: .automatic,
-                pointsOfInterest: .excludingAll,
-                showsTraffic: false
-            )
-        case .satellite:
-            return .imagery(elevation: .realistic)
-        }
+    var destinationCoordinate: CLLocationCoordinate2D? {
+        guard let latitude, let longitude,
+              latitude.isFinite, longitude.isFinite else { return nil }
+        return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
     }
 }
 
 /// 首页「附近骑行动态」的静态地图缩略图。
 ///
 /// 这块地图不接受任何手势（点击整块跳全屏地图），却以常驻 MapKit 视图的
-/// 形式夹在纵向 ScrollView 里：滚动时地图表面要持续参与合成，黑白图层还要
-/// 再叠一层 saturation 滤镜，整页手感会被拖慢。改成一次性快照位图后，
+/// 形式夹在纵向 ScrollView 里：滚动时地图表面要持续参与合成，整页手感
+/// 会被拖慢。改成一次性快照位图后，
 /// 滚动只剩普通图片合成，图层切换或定位变化时再重新出图。
 private struct NearbyMapThumbnail: View {
     let coordinate: CLLocationCoordinate2D
-    let layer: NearbyMapLayer
+    let layer: WellwayMapLayer
 
     @State private var image: UIImage?
 
@@ -128,9 +911,10 @@ private struct NearbyMapSnapshotKey: Hashable {
     let width: Int
     let height: Int
 
-    init(coordinate: CLLocationCoordinate2D, layer: NearbyMapLayer, size: CGSize) {
-        latitude = Int((coordinate.latitude * 10_000).rounded())
-        longitude = Int((coordinate.longitude * 10_000).rounded())
+    init(coordinate: CLLocationCoordinate2D, layer: WellwayMapLayer, size: CGSize) {
+        let mapCoordinate = GeoCoordinate.wgs84ToGCJ02(coordinate)
+        latitude = Int((mapCoordinate.latitude * 10_000).rounded())
+        longitude = Int((mapCoordinate.longitude * 10_000).rounded())
         self.layer = layer.rawValue
         width = Int(size.width.rounded())
         height = Int(size.height.rounded())
@@ -143,42 +927,29 @@ private enum NearbyMapSnapshotRenderer {
         cache.countLimit = 6
         return cache
     }()
-    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
-
     static func render(
         coordinate: CLLocationCoordinate2D,
-        layer: NearbyMapLayer,
+        layer: WellwayMapLayer,
         size: CGSize
     ) async -> UIImage? {
         guard size.width >= 8, size.height >= 8 else { return nil }
+        let mapCoordinate = GeoCoordinate.wgs84ToGCJ02(coordinate)
 
-        let key = NSString(string: "\(Int((coordinate.latitude * 10_000).rounded()))-"
-            + "\(Int((coordinate.longitude * 10_000).rounded()))-"
+        let key = NSString(string: "\(Int((mapCoordinate.latitude * 10_000).rounded()))-"
+            + "\(Int((mapCoordinate.longitude * 10_000).rounded()))-"
             + "\(layer.rawValue)-\(Int(size.width.rounded()))x\(Int(size.height.rounded()))")
         if let cached = cache.object(forKey: key) { return cached }
 
         let options = MKMapSnapshotter.Options()
         options.region = MKCoordinateRegion(
-            center: coordinate,
+            center: mapCoordinate,
             span: MKCoordinateSpan(latitudeDelta: 0.07, longitudeDelta: 0.07)
         )
         options.size = size
         options.scale = UIScreen.main.scale
         options.pointOfInterestFilter = .excludingAll
-        switch layer {
-        case .monochrome:
-            let config = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
-            config.pointOfInterestFilter = .excludingAll
-            config.showsTraffic = false
-            options.preferredConfiguration = config
-        case .standard:
-            let config = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .default)
-            config.pointOfInterestFilter = .excludingAll
-            config.showsTraffic = false
-            options.preferredConfiguration = config
-        case .satellite:
-            options.preferredConfiguration = MKImageryMapConfiguration(elevationStyle: .realistic)
-        }
+        options.preferredConfiguration = layer.mapConfiguration
+        options.traitCollection = UITraitCollection(userInterfaceStyle: layer.interfaceStyle)
 
         let snapshot: MKMapSnapshotter.Snapshot? = await withCheckedContinuation { continuation in
             let snapshotter = MKMapSnapshotter(options: options)
@@ -188,31 +959,16 @@ private enum NearbyMapSnapshotRenderer {
                 }
             }
         }
-        guard var image = snapshot?.image else { return nil }
-        // MapKit 没有原生灰度图层：黑白图层在快照生成时统一降饱和，
-        // 只做一次，不再让每次滚动都实时过滤整块地图。
-        if layer == .monochrome, let gray = desaturated(image) {
-            image = gray
-        }
+        guard let image = snapshot?.image else { return nil }
         cache.setObject(image, forKey: key)
         return image
-    }
-
-    private static func desaturated(_ image: UIImage) -> UIImage? {
-        guard let input = CIImage(image: image),
-              let filter = CIFilter(name: "CIColorControls") else { return nil }
-        filter.setValue(input, forKey: kCIInputImageKey)
-        filter.setValue(0, forKey: kCIInputSaturationKey)
-        guard let output = filter.outputImage,
-              let rendered = ciContext.createCGImage(output, from: output.extent) else { return nil }
-        return UIImage(cgImage: rendered, scale: image.scale, orientation: .up)
     }
 }
 
 /// 车库首页 v19(375×812 坐标)
 ///
 /// 版式：标题 → 车辆(左右滑动切换) → 车型/总里程 → 三项统计
-///      → 「本次出发」双卡(天气 / 油价，等宽并排)
+///      → 「本次出发」双卡(天气 / 今日同路，等宽并排)
 ///      → 「附近骑行动态」 → 「开始骑行」
 ///
 /// 设计原则：版块标题一律在容器之外，用排版建立层级而不是靠卡片堆叠；
@@ -235,10 +991,14 @@ struct DesignHomeView: View {
     var recentRidesByVehicle: [UUID: RecentRide] = [:]
     /// false 表示「上次骑行」还没取回来，此时显示占位，避免短暂闪出「还没有骑行记录」
     var recentRidesLoaded: Bool = false
+    /// 依据历史骑行的出发时段、目的地聚类和最近活跃度推断出的常去地点。
+    /// nil 表示记录还不够形成稳定习惯，此时不能编造具体地点。
+    var frequentDestination: FrequentDestination? = nil
 
     @Environment(AuthManager.self) private var auth
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedRoute: Route?
+    @State private var destinationRouteRequest: DestinationRouteRequest?
     @State private var vehicleIndex = 0
     @State private var prevVehicleCount = 0
     @State private var detailVehicle: Vehicle?
@@ -256,10 +1016,10 @@ struct DesignHomeView: View {
     /// 最近一次拿到的当前位置：首页定位信息与「附近骑行动态」地图都以它为中心。
     /// 只用于画自己的位置，附近骑手的人数仍然只有服务端聚合结果。
     @State private var currentCoordinate: CLLocationCoordinate2D? = GaragePreviewData.isActive ? GaragePreviewData.coordinate : nil
-    /// 地图图层是长期偏好，不随页面重建回到默认值。
-    @AppStorage("homeNearbyMapLayer") private var nearbyMapLayerRawValue = NearbyMapLayer.monochrome.rawValue
-    private var nearbyMapLayer: NearbyMapLayer {
-        NearbyMapLayer(rawValue: nearbyMapLayerRawValue) ?? .monochrome
+    /// 全 App 共用同一套地图图层偏好，默认标准地图。
+    @AppStorage(WellwayMapLayer.storageKey) private var nearbyMapLayerRawValue = WellwayMapLayer.standard.rawValue
+    private var nearbyMapLayer: WellwayMapLayer {
+        WellwayMapLayer(rawValue: nearbyMapLayerRawValue) ?? .standard
     }
     /// 附近骑行动态：只包含片区与聚合人数，不放任何用户信息。
     @State private var nearby: NearbyActivitySnapshot? = GaragePreviewData.nearby
@@ -280,6 +1040,8 @@ struct DesignHomeView: View {
     @State private var pendingNearbyCity: String?
     @State private var pendingNearbyRoute = false
     @State private var lastUpdated: Date? = GaragePreviewData.isActive ? Date() : nil
+    /// 天气单独记录刷新时间：油价刷新成功时不能把旧天气一起「续期」。
+    @State private var weatherLastUpdated: Date? = GaragePreviewData.isActive ? Date() : nil
     /// 驱动「x 分钟前更新」重新计时；不用 TimelineView，后者在部分系统版本上
     /// 不会随 @State 变化重算内容，导致状态文字卡在「更新中」。
     @State private var statusClock = Date()
@@ -403,20 +1165,13 @@ struct DesignHomeView: View {
     }
 
     private var weatherStyle: WeatherVisuals.Style {
-        WeatherVisuals.style(
-            for: weather?.current.weatherCode ?? 0,
-            isNight: WeatherVisuals.isNightNow()
+        guard let weather else {
+            return WeatherVisuals.style(for: 3)
+        }
+        return WeatherVisuals.style(
+            for: weather.current.weatherCode,
+            isNight: weather.current.isDay.map { $0 == 0 } ?? WeatherVisuals.isNightNow()
         )
-    }
-
-    private var weatherSymbol: String {
-        guard weather != nil else { return "cloud" }
-        return weatherStyle.icon.replacingOccurrences(of: ".fill", with: "")
-    }
-
-    private var temperatureText: String {
-        guard let weather else { return "—" }
-        return "\(Int(weather.current.temperature2m.rounded()))°"
     }
 
     private func fuelPrice(for grade: Int) -> Double? {
@@ -529,6 +1284,9 @@ struct DesignHomeView: View {
                 pickDestinationMode: true
             )
         }
+        .navigationDestination(item: $destinationRouteRequest) { request in
+            FrequentDestinationDetailView(request: request)
+        }
         .navigationDestination(isPresented: $showRecords) {
             RecordsView()
         }
@@ -614,6 +1372,10 @@ struct DesignHomeView: View {
             if Date().timeIntervalSince(nearbyLastLoaded ?? .distantPast) > 60 {
                 Task { await loadNearbyActivity() }
             }
+            if Date().timeIntervalSince(weatherLastUpdated ?? .distantPast) > 600,
+               !isRefreshingWeather {
+                Task { await loadWeather(force: true) }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .nearbyActivityRefreshRequested)) { _ in
             Task { await loadNearbyActivity(force: true) }
@@ -685,6 +1447,7 @@ struct DesignHomeView: View {
             city = city ?? GaragePreviewData.city
             nearby = nearby ?? GaragePreviewData.nearby
             lastUpdated = Date()
+            weatherLastUpdated = Date()
             return
         }
         // 新用户空车库不弹系统定位授权，等有车后再请求
@@ -733,6 +1496,7 @@ struct DesignHomeView: View {
             if needsWeather {
                 if let snapshot = await weatherSnapshot {
                     weather = snapshot
+                    weatherLastUpdated = Date()
                     weatherRefreshFailed = false
                     weatherRefreshed = true
                 } else {
@@ -1197,18 +1961,24 @@ struct DesignHomeView: View {
 
     // MARK: - 本次出发
 
-    /// 首页只保留天气和油价两张卡：等宽双列，每张只放一个主数字和一行辅助信息。
+    /// 首页保留「预估相遇」和天气两张卡：左右等宽，让下方地图留在首屏。
     /// 路况交给导航 App，首页不再用估算值占一张卡的位置。
     private var pitCardSpacing: CGFloat { 12 }
     private var pitCardsTopY: CGFloat { departHeaderY + (isCompactHeight ? 28 : 32) }
-    private var pitCardsHeight: CGFloat { isCompactHeight ? 108 : 114 }
+    /// 两张卡共用一套三层骨架（顶部标签 / 中部主数值 / 底部辅助行），
+    /// 高度给足呼吸感，不再把人数、文案和头像全压在 120pt 里。
+    private var pitCardsHeight: CGFloat { isCompactHeight ? 142 : 166 }
+    private var pitCardPaddingH: CGFloat { 16 }
+    private var pitCardPaddingV: CGFloat { isCompactHeight ? 11 : 14 }
     private var pitCardsCenterY: CGFloat { pitCardsTopY + pitCardsHeight / 2 }
+    /// 两张卡的主数值共用一套字号和顶部内边距，23 和 6 才会落在同一条基线上。
+    private var pitMetricNumberSize: CGFloat { isCompactHeight ? 38 : 46 }
 
     private func departureBand(width: CGFloat) -> some View {
         let cardWidth = (width - 40 - pitCardSpacing) / 2
         return HStack(spacing: pitCardSpacing) {
             weatherCard.frame(width: cardWidth)
-            fuelCard.frame(width: cardWidth)
+            companionCard.frame(width: cardWidth)
         }
         .padding(.horizontal, 20)
         .frame(width: width, height: pitCardsHeight)
@@ -1217,6 +1987,82 @@ struct DesignHomeView: View {
 
     private var pitCardShape: RoundedRectangle {
         RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+    }
+
+    /// 参考稿的冷白圆角卡：顶部近白、底部极浅冷灰，只靠明度和留白分层。
+    private var encounterCardShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Radius.xxl, style: .continuous)
+    }
+
+    private var pitCardSurfaceTop: Color { Color.white }
+
+    /// 参考稿的卡面是冷白，不是米色。底部只压一点点灰，让卡在纯白页面上有体积感。
+    private var pitCardSurfaceBottom: Color {
+        Color(red: 0.965, green: 0.968, blue: 0.973)
+    }
+
+    private func lightPitCardBackground() -> some View {
+        encounterCardShape
+            .fill(
+                LinearGradient(
+                    colors: [pitCardSurfaceTop, pitCardSurfaceBottom],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+    }
+
+    private var pitInk: Color {
+        Color(red: 0.10, green: 0.10, blue: 0.11)
+    }
+
+    private var pitInkSecondary: Color {
+        Color(red: 0.43, green: 0.44, blue: 0.46)
+    }
+
+    private var pitInkTertiary: Color {
+        Color(red: 0.55, green: 0.56, blue: 0.58)
+    }
+
+    /// 参考稿的彩虹刻度条：只做视觉刻度，白色滑块对应真实比例。
+    private func pitSpectrumBar(progress: Double) -> some View {
+        GeometryReader { geo in
+            let knob: CGFloat = isCompactHeight ? 11 : 13
+            let travel = max(geo.size.width - knob, 1)
+            let clamped = min(max(progress, 0), 1)
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color(red: 0.18, green: 0.74, blue: 0.42), location: 0.00),
+                                .init(color: Color(red: 0.58, green: 0.82, blue: 0.28), location: 0.20),
+                                .init(color: Color(red: 0.95, green: 0.80, blue: 0.28), location: 0.38),
+                                .init(color: Color(red: 0.96, green: 0.62, blue: 0.26), location: 0.54),
+                                .init(color: Color(red: 0.88, green: 0.32, blue: 0.34), location: 0.70),
+                                .init(color: Color(red: 0.63, green: 0.30, blue: 0.78), location: 0.86),
+                                .init(color: Color(red: 0.26, green: 0.20, blue: 0.46), location: 1.00)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .overlay {
+                        Capsule().strokeBorder(Color.black.opacity(0.06), lineWidth: 0.5)
+                    }
+
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: knob, height: knob)
+                    .overlay {
+                        Circle().strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                    }
+                    .shadow(color: Color.black.opacity(0.18), radius: 2, x: 0, y: 1)
+                    .offset(x: travel * clamped)
+            }
+        }
+        .frame(height: isCompactHeight ? 10 : 12)
     }
 
     private func pitCardBackground(_ colors: [Color]) -> some View {
@@ -1246,14 +2092,12 @@ struct DesignHomeView: View {
     // MARK: 天气卡
 
     private var weatherCardTitle: String {
-        weather?.placeText ?? weatherStyle.text
-    }
-
-    /// 横排小卡只放得下一行辅助文字：天气状态 + 体感温度。
-    /// 风向、湿度留到详情页，首页不为了塞满卡片而换行截断。
-    private var weatherCardDetail: String {
-        guard let weather else { return "待更新" }
-        return "\(weatherCardTitle)  体感\(Int(weather.current.apparentTemperature.rounded()))°"
+        guard let weather else { return isRefreshingWeather ? "更新中" : "待更新" }
+        if let text = weather.placeText?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !text.isEmpty {
+            return text
+        }
+        return weatherStyle.text
     }
 
     private var weatherCardAccessibilityLabel: String {
@@ -1275,58 +2119,71 @@ struct DesignHomeView: View {
             showWeatherSheet = true
         } label: {
             VStack(alignment: .leading, spacing: 0) {
-                // 主数字和右上角的数据徽标同处一行：两侧都有内容，卡片顶部不再空一块。
-                HStack(alignment: .bottom, spacing: 8) {
-                    Text(temperatureText)
-                        .font(NumericType.display(30))
-                        .foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                HStack(alignment: .top, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(alignment: .top, spacing: 0) {
+                            Text(temperatureValueText)
+                                .font(.system(size: pitMetricNumberSize, weight: .medium))
+                                .foregroundStyle(pitInk)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .offset(x: -pitMetricNumberSize * 0.02)
+
+                            Text("°")
+                                .font(.system(size: isCompactHeight ? 20 : 24, weight: .medium))
+                                .foregroundStyle(pitInk.opacity(0.9))
+                                .padding(.top, 3)
+                        }
+
+                        Text(weatherCardTitle)
+                            .font(.system(size: isCompactHeight ? 13 : 15, weight: .medium))
+                            .foregroundStyle(pitInkSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+
+                        Text(weatherFeelsLineText)
+                            .font(.system(size: isCompactHeight ? 10.5 : 12, weight: .regular))
+                            .foregroundStyle(pitInkTertiary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.68)
+                    }
 
                     Spacer(minLength: 0)
 
-                    if let curve = weatherCurveData,
-                       let low = curve.temps.min(),
-                       let high = curve.temps.max() {
-                        Text("\(Int(low.rounded()))°–\(Int(high.rounded()))°")
-                            .font(NumericType.display(9.5, bold: true))
-                            .foregroundStyle(weatherAccent)
-                            .lineLimit(1)
-                            .padding(.horizontal, 7)
-                            .frame(height: 19)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                                    .fill(weatherAccent.opacity(0.10))
-                            )
-                            .padding(.bottom, 5)
-                    }
+                    weatherOrb
+                        .offset(x: 3, y: -2)
                 }
-                .frame(height: 34, alignment: .bottom)
 
-                Text(weatherCardDetail)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Theme.textSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .padding(.top, 2)
+                Spacer(minLength: isCompactHeight ? 5 : 8)
 
-                Spacer(minLength: 0)
+                // 参考稿的彩色刻度条：当前湿度决定白色滑块位置。
+                pitSpectrumBar(progress: weatherHumidityProgress)
 
-                // 曲线横向出血到卡片两角：底部这 40pt 是图表带，而不是缩在留白里的小图。
-                weatherMiniCurve
-                    .padding(.horizontal, -12)
-                    .padding(.top, 2)
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(Color(red: 0.25, green: 0.72, blue: 0.42))
+                        .frame(width: 7, height: 7)
+
+                    Text("湿度")
+                        .font(.system(size: isCompactHeight ? 10.5 : 12, weight: .medium))
+                        .foregroundStyle(pitInkSecondary)
+
+                    Spacer(minLength: 0)
+
+                    Text(weatherHumidityText)
+                        .font(.system(size: isCompactHeight ? 10.5 : 12, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(pitInk)
+                }
+                .padding(.top, isCompactHeight ? 5 : 7)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, 8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .clipShape(pitCardShape)
-            .background(pitCardBackground([
-                Color(red: 0.925, green: 0.955, blue: 1.0),
-                Color(red: 0.985, green: 0.995, blue: 1.0)
-            ]))
-            .contentShape(pitCardShape)
+            .padding(.horizontal, pitCardPaddingH)
+            .padding(.top, pitCardPaddingV)
+            .padding(.bottom, isCompactHeight ? 11 : 14)
+            .background(lightPitCardBackground())
+            .clipShape(encounterCardShape)
+            .shadow(color: Color.black.opacity(0.045), radius: 10, x: 0, y: 4)
+            .contentShape(encounterCardShape)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(weatherCardAccessibilityLabel)
             .accessibilityHint("查看天气详情")
@@ -1335,138 +2192,328 @@ struct DesignHomeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var weatherAccent: Color {
-        Color(red: 0.16, green: 0.38, blue: 0.72)
+    private var weatherFeelsLineText: String {
+        guard let weather else { return "体感 —" }
+        let feels = Int(weather.current.apparentTemperature.rounded())
+        let wind = Int(weather.current.windSpeed10m.rounded())
+        return "体感 \(feels)° · 风速 \(wind)km/h"
     }
 
-    /// 天气卡底部的小曲线：沿用详情页的温度数据（前后各四小时），
-    /// 面积渐变 + 当前整点实心点，让「23°」旁边有一条能读出升降趋势的线。
+    private var weatherHumidityProgress: Double {
+        guard let weather else { return 0.45 }
+        return min(max(weather.current.relativeHumidity2m / 100, 0), 1)
+    }
+
+    private var weatherHumidityText: String {
+        guard let weather else { return "—" }
+        return "\(Int(weather.current.relativeHumidity2m.rounded()))%"
+    }
+
+    /// 玻璃质感天气球：底色与图形都跟随实时天气和昼夜变化，
+    /// 不再用固定的太阳图形表示所有天气。
+    private var weatherOrb: some View {
+        let orb: CGFloat = isCompactHeight ? 32 : 38
+        let icon = orb * 0.54
+        return ZStack {
+            Circle()
+                .fill(
+                    LinearGradient(
+                        colors: weatherOrbColors,
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: orb, height: orb)
+
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            Color.white.opacity(0.62),
+                            Color.white.opacity(0.12),
+                            Color.clear
+                        ],
+                        center: UnitPoint(x: 0.28, y: 0.2),
+                        startRadius: 0,
+                        endRadius: orb * 0.72
+                    )
+                )
+                .frame(width: orb, height: orb)
+
+            Image(weatherStyle.icon)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: icon, height: icon)
+                .foregroundStyle(Color.white)
+                .shadow(color: Color.black.opacity(0.16), radius: 1.5, x: 0, y: 1)
+                .id(weatherStyle.icon)
+                .transition(.scale(scale: 0.82).combined(with: .opacity))
+        }
+        .frame(width: orb, height: orb)
+        .clipShape(Circle())
+        .overlay {
+            Circle().strokeBorder(Color.white.opacity(0.5), lineWidth: 0.5)
+        }
+        .shadow(color: Color.black.opacity(0.13), radius: 5, x: 0, y: 3)
+        .opacity(weather == nil ? 0.65 : 1)
+        .animation(.easeInOut(duration: 0.32), value: weather?.current.weatherCode)
+        .animation(.easeInOut(duration: 0.32), value: weather?.current.isDay)
+        .accessibilityHidden(true)
+    }
+
+    /// 不同天气给天气球一组有辨识度但不过分鲜艳的渐变。
+    private var weatherOrbColors: [Color] {
+        guard let weather else {
+            return [
+                Color(red: 0.76, green: 0.79, blue: 0.84),
+                Color(red: 0.56, green: 0.60, blue: 0.66)
+            ]
+        }
+        let isNight = weather.current.isDay.map { $0 == 0 } ?? WeatherVisuals.isNightNow()
+        switch weather.current.weatherCode {
+        case 0, 1:
+            return isNight
+                ? [Color(red: 0.43, green: 0.49, blue: 0.70), Color(red: 0.16, green: 0.20, blue: 0.34)]
+                : [Color(red: 0.96, green: 0.72, blue: 0.30), Color(red: 0.86, green: 0.46, blue: 0.12)]
+        case 2:
+            return isNight
+                ? [Color(red: 0.42, green: 0.49, blue: 0.68), Color(red: 0.20, green: 0.26, blue: 0.42)]
+                : [Color(red: 0.53, green: 0.72, blue: 0.91), Color(red: 0.27, green: 0.47, blue: 0.72)]
+        case 3:
+            return [Color(red: 0.63, green: 0.68, blue: 0.75), Color(red: 0.38, green: 0.43, blue: 0.51)]
+        case 45, 48:
+            return [Color(red: 0.71, green: 0.74, blue: 0.79), Color(red: 0.48, green: 0.52, blue: 0.58)]
+        case 51, 53, 55, 56, 57:
+            return [Color(red: 0.50, green: 0.69, blue: 0.88), Color(red: 0.27, green: 0.46, blue: 0.70)]
+        case 61, 63, 65, 66, 67, 80, 81, 82:
+            return [Color(red: 0.38, green: 0.57, blue: 0.80), Color(red: 0.18, green: 0.34, blue: 0.57)]
+        case 71, 73, 75, 77, 85, 86:
+            return [Color(red: 0.66, green: 0.78, blue: 0.90), Color(red: 0.40, green: 0.57, blue: 0.75)]
+        case 95, 96, 99:
+            return [Color(red: 0.44, green: 0.40, blue: 0.63), Color(red: 0.20, green: 0.18, blue: 0.34)]
+        default:
+            return [Color(red: 0.63, green: 0.68, blue: 0.75), Color(red: 0.38, green: 0.43, blue: 0.51)]
+        }
+    }
+
+    private var weatherLocationText: String {
+        if locationDeniedForWeather { return "定位未开启" }
+        let province = province?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let city = city?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !city.isEmpty { return city }
+        if !province.isEmpty { return province }
+        return "当前位置"
+    }
+
+    private var weatherCompactTimeText: String {
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: .now)
+        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    }
+
+    private var weatherCompactDateText: String {
+        let parts = Calendar.current.dateComponents([.month, .day], from: .now)
+        return "\(parts.month ?? 1)月\(parts.day ?? 1)日"
+    }
+
+    private var temperatureValueText: String {
+        guard let weather else { return "—" }
+        return "\(Int(weather.current.temperature2m.rounded()))"
+    }
+
+    private var weatherDateText: String {
+        Date.now.formatted(
+            Date.FormatStyle(date: .long, time: .omitted)
+                .locale(Locale(identifier: "zh_CN"))
+        )
+    }
+
+    private var weatherIconCream: Color {
+        Color(red: 0.95, green: 0.89, blue: 0.81)
+    }
+
+    // MARK: 预估相遇
+
+    /// 首页只展示聚合信号：片区 + 人数 + 少量匿名预设头像。
+    /// 不出现姓名、精确距离、坐标或任何可点进个人主页的入口。
+    private var companionRegion: NearbyActivityRegion? {
+        nearby?.regions.first
+    }
+
+    private var companionAvatarSize: CGFloat { isCompactHeight ? 26 : 32 }
+
+    /// 数字字形左侧自带 side bearing，按字号做 2% 的光学左移，
+    /// 让数字墨迹和下方文案、头像的左边缘真正落在同一条线上。
+    private var companionCountOpticalOffset: CGFloat {
+        -pitMetricNumberSize * 0.02
+    }
+
+    /// 同一天、同一片区使用同一批匿名头像，跨天再自然换一组。
+    /// 头像只用于表达「这里有人」，不对应任何可识别的真实用户。
+    private var companionRiders: [RiderProfile] {
+        guard let region = companionRegion else { return [] }
+        let count = min(region.riderCount, 5)
+        guard count > 0 else { return [] }
+        let seed = companionSeed(for: region.id)
+        return RiderDirectory.roster(
+            routeId: nil,
+            count: count,
+            limit: 5,
+            seedSalt: seed
+        )
+    }
+
+    private func companionSeed(for text: String) -> UInt64 {
+        var hash: UInt64 = 1_469_598_103_934_665_603
+        for byte in text.utf8 {
+            hash = (hash ^ UInt64(byte)) &* 1_099_511_628_211
+        }
+        let day = UInt64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 / 86_400)
+        return hash &+ day
+    }
+
+    private var companionCountText: String {
+        guard let region = companionRegion else { return "—" }
+        return "\(region.riderCount)"
+    }
+
+    /// 目的地是随用户习惯变化的变量，用蓝色与固定的灰色引导词形成区分。
+    private var companionVariableAccent: Color {
+        Color(red: 0.04, green: 0.52, blue: 1.0)
+    }
+
+    private var companionDestinationRequest: DestinationRouteRequest? {
+        guard let destination = frequentDestination else { return nil }
+        let name = destination.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        let source = currentCoordinate
+        return DestinationRouteRequest(
+            id: "destination-\(name)-\(destination.latitude ?? 0)-\(destination.longitude ?? 0)",
+            destinationName: name,
+            latitude: destination.latitude,
+            longitude: destination.longitude,
+            visitCount: destination.visitCount,
+            routeIds: destination.routeIds,
+            historyRides: destination.historyRides,
+            sourceLatitude: source?.latitude,
+            sourceLongitude: source?.longitude
+        )
+    }
+
+    private var companionRegionCopy: Text {
+        let destination = frequentDestination?.name
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !destination.isEmpty else {
+            return Text("前往常去目的地")
+                .foregroundStyle(pitInkSecondary)
+        }
+        return Text("若此时前往 ")
+            .foregroundStyle(pitInkSecondary)
+            + Text(destination)
+                .foregroundStyle(companionVariableAccent)
+    }
+
+    private var companionAccessibilityLabel: String {
+        let destination = frequentDestination.map { "，常去目的地 \($0.name)" } ?? ""
+        guard let region = companionRegion else {
+            return "预估相遇，附近暂无同路骑手\(destination)"
+        }
+        return "预估相遇，\(region.region)，\(region.riderCount) 位骑手，匿名聚合\(destination)"
+    }
+
+    private var companionCard: some View {
+        Button {
+            if let request = companionDestinationRequest {
+                destinationRouteRequest = request
+                return
+            }
+            guard let region = companionRegion else {
+                showsNearbyMap = true
+                return
+            }
+            onOpenNearbyRegion(region.province, region.city)
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                // 主数字和天气卡同字号、同顶距，「6」和「23」落在同一条基线上。
+                HStack(alignment: .lastTextBaseline, spacing: isCompactHeight ? 9 : 12) {
+                    Text(companionCountText)
+                        .font(.system(size: pitMetricNumberSize, weight: .medium))
+                        .foregroundStyle(pitInk)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .tracking(-2)
+                        .offset(x: companionCountOpticalOffset)
+
+                    Text("预计相遇")
+                        .font(.system(size: isCompactHeight ? 11 : 12.5, weight: .regular))
+                        .foregroundStyle(pitInkSecondary)
+                        .lineLimit(1)
+                        // 中文字形本身会落到基线下方，按参考稿再抬 4pt，
+                        // 让说明文字贴在数字脚部上方而不是掉到数字下面。
+                        .offset(y: isCompactHeight ? -3.5 : -4.5)
+
+                    Spacer(minLength: 0)
+                }
+
+                Spacer(minLength: isCompactHeight ? 8 : 12)
+
+                // 头像跟在主数值下方，作为「路上这些人」的视觉补充。
+                companionRiderStrip
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Spacer(minLength: isCompactHeight ? 6 : 8)
+
+                companionRegionCopy
+                    .font(.system(size: isCompactHeight ? 11 : 12.5, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .tracking(-0.2)
+            }
+            .padding(.horizontal, pitCardPaddingH)
+            .padding(.top, pitCardPaddingV)
+            .padding(.bottom, isCompactHeight ? 10 : 12)
+            .background(lightPitCardBackground())
+            .clipShape(encounterCardShape)
+            .shadow(color: Color.black.opacity(0.045), radius: 10, x: 0, y: 4)
+            .contentShape(encounterCardShape)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(companionAccessibilityLabel)
+            .accessibilityHint(companionAccessibilityHint)
+        }
+        .buttonStyle(IconPressStyle(pressedOpacity: 0.9))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var companionAccessibilityHint: String {
+        if companionDestinationRequest != nil {
+            return "查看去目的地的路线与历史相遇"
+        }
+        return companionRegion == nil ? "打开附近骑行动态地图" : "打开该片区的路线合集"
+    }
+
     @ViewBuilder
-    private var weatherMiniCurve: some View {
-        if let curve = weatherCurveData {
-            GeometryReader { geo in
-                let points = sparklinePoints(curve.temps, size: geo.size)
-                let baseline = geo.size.height - 2
-                ZStack(alignment: .topLeading) {
-                    sparklineArea(points, baseline: baseline)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(red: 0.20, green: 0.46, blue: 0.82).opacity(0.30),
-                                         Color(red: 0.20, green: 0.46, blue: 0.82).opacity(0.015)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-
-                    sparklinePath(points)
-                        .stroke(
-                            LinearGradient(
-                                colors: [Color(red: 0.35, green: 0.60, blue: 0.93),
-                                         Color(red: 0.11, green: 0.34, blue: 0.70)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            ),
-                            style: StrokeStyle(lineWidth: 1.9, lineCap: .round, lineJoin: .round)
-                        )
-
-                    if points.indices.contains(curve.currentIndex) {
-                        let dot = points[curve.currentIndex]
-                        Path { guide in
-                            guide.move(to: CGPoint(x: dot.x, y: dot.y + 6))
-                            guide.addLine(to: CGPoint(x: dot.x, y: baseline))
+    private var companionRiderStrip: some View {
+        if companionRiders.isEmpty {
+            Circle()
+                .stroke(Color.black.opacity(0.14), lineWidth: 1)
+                .frame(width: companionAvatarSize, height: companionAvatarSize)
+                .overlay {
+                    Image(systemName: "figure.outdoor.cycle")
+                        .font(.system(size: companionAvatarSize * 0.42, weight: .medium))
+                        .foregroundStyle(Color.black.opacity(0.30))
+                }
+        } else {
+            // 参考稿是一排几乎相切的头像，不是一串叠在一起的徽章。
+            // 用白色描边代替 padding，描边不占布局宽度，头像可以排得更开。
+            HStack(spacing: isCompactHeight ? -6 : -7) {
+                ForEach(companionRiders) { rider in
+                    RiderAvatarView(profile: rider, size: companionAvatarSize)
+                        .overlay {
+                            Circle().stroke(Color.white, lineWidth: 2)
                         }
-                        .stroke(
-                            Color(red: 0.17, green: 0.41, blue: 0.76).opacity(0.26),
-                            style: StrokeStyle(lineWidth: 1, dash: [2, 3])
-                        )
-
-                        Circle()
-                            .fill(Color(red: 0.17, green: 0.41, blue: 0.76).opacity(0.13))
-                            .frame(width: 15, height: 15)
-                            .position(dot)
-                        Circle()
-                            .fill(Color.white)
-                            .overlay(Circle().stroke(Color(red: 0.14, green: 0.38, blue: 0.74), lineWidth: 2))
-                            .frame(width: 8, height: 8)
-                            .position(dot)
-                    }
-
-                    Capsule()
-                        .fill(Color.black.opacity(0.05))
-                        .frame(height: 1)
-                        .position(x: geo.size.width / 2, y: baseline)
                 }
             }
-            .frame(height: 40)
-            .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0),
-                        .init(color: .black, location: 0.90),
-                        .init(color: .black.opacity(0.05), location: 1)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            )
-            .accessibilityHidden(true)
-        } else {
-            HStack(spacing: 6) {
-                Capsule()
-                    .fill(Color.black.opacity(0.08))
-                    .frame(height: 1)
-                Text("待更新")
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(Theme.textTertiary)
-                Capsule()
-                    .fill(Color.black.opacity(0.08))
-                    .frame(height: 1)
-            }
-            .frame(height: 26)
-            .accessibilityHidden(true)
         }
-    }
-
-    private func sparklinePoints(_ temps: [Double], size: CGSize) -> [CGPoint] {
-        guard let low = temps.min(), let high = temps.max(), temps.count > 1 else { return [] }
-        let span = max(high - low, 0.8)
-        let left: CGFloat = 2
-        let right = max(left + 1, size.width - 2)
-        let top: CGFloat = 4
-        let bottom = max(top + 1, size.height - 3)
-        return temps.enumerated().map { index, temp in
-            let x = left + CGFloat(index) / CGFloat(temps.count - 1) * (right - left)
-            let y = top + (1 - CGFloat((temp - low) / span)) * (bottom - top)
-            return CGPoint(x: x, y: y)
-        }
-    }
-
-    /// Catmull-Rom 转 Bézier：9 个点在小尺寸里也要读成一条顺滑的趋势线。
-    private func sparklinePath(_ points: [CGPoint]) -> Path {
-        var path = Path()
-        guard let first = points.first else { return path }
-        path.move(to: first)
-        guard points.count > 1 else { return path }
-
-        for index in 0..<(points.count - 1) {
-            let p0 = points[max(0, index - 1)]
-            let p1 = points[index]
-            let p2 = points[index + 1]
-            let p3 = points[min(points.count - 1, index + 2)]
-            let c1 = CGPoint(x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6)
-            let c2 = CGPoint(x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6)
-            path.addCurve(to: p2, control1: c1, control2: c2)
-        }
-        return path
-    }
-
-    private func sparklineArea(_ points: [CGPoint], baseline: CGFloat) -> Path {
-        var path = sparklinePath(points)
-        guard let first = points.first, let last = points.last else { return path }
-        path.addLine(to: CGPoint(x: last.x, y: baseline))
-        path.addLine(to: CGPoint(x: first.x, y: baseline))
-        path.closeSubpath()
-        return path
     }
 
     // MARK: 油价卡
@@ -1809,9 +2856,11 @@ struct DesignHomeView: View {
             if let curve = weatherCurveData {
                 weatherCurve(curve)
             } else {
-                Image(systemName: weatherSymbol)
-                    .font(.system(size: 27, weight: .regular))
-                    .symbolRenderingMode(.monochrome)
+                Image(weatherStyle.icon)
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 27, height: 27)
                     .foregroundStyle(Theme.textPrimary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -2013,11 +3062,11 @@ struct DesignHomeView: View {
         ZStack {
             if let coordinate = currentCoordinate {
                 // 缩略图禁用一切交互，镜头中心就是自己。定位点画在 Map 外层：
-                // 既不会被黑白图层的降饱和洗灰，也不会在卫星图层里被底图吞掉。
+                // 避免在卫星图层里被底图吞掉。
                 //
                 // 首页内嵌的是静态缩略图，而不是常驻的 MapKit 视图：地图缩略图
                 // 本来就不接受手势，但常驻 Map 会在纵向滚动时持续参与合成，
-                // 叠加黑白图层的 saturation 滤镜后，整页滚动都会发涩。这里改用
+                // 整页滚动会发涩。这里改用
                 // MKMapSnapshotter 渲染一张位图，滚动时只做普通图片合成。
                 NearbyMapThumbnail(
                     coordinate: coordinate,
@@ -2097,11 +3146,11 @@ struct DesignHomeView: View {
         .accessibilityLabel("当前位置，\(currentPlaceText)")
     }
 
-    /// 缩略图也要能看出底图语言：黑白克制、标准清楚、卫星适合确认地形。
+    /// 缩略图也要能看出底图语言：浅色克制、深色专注、标准清楚、卫星适合确认地形。
     /// 选择写入 AppStorage，下次打开首页仍保持用户上次选的图层。
     private var nearbyMapLayerMenu: some View {
         Menu {
-            ForEach(NearbyMapLayer.allCases) { layer in
+            ForEach(WellwayMapLayer.allCases) { layer in
                 Button {
                     guard layer != nearbyMapLayer else { return }
                     Haptics.selection()
@@ -2135,7 +3184,7 @@ struct DesignHomeView: View {
         }
         .accessibilityLabel("地图图层")
         .accessibilityValue(nearbyMapLayer.title)
-        .accessibilityHint("切换黑白、标准或卫星地图")
+        .accessibilityHint("切换浅色、深色、标准或卫星地图")
     }
 
     /// 片区胶囊只写「地名 + 人数」，不出现头像、昵称、精确距离。
@@ -2497,7 +3546,9 @@ struct DesignHomeView: View {
         let coords = list
             .sorted { $0.seq < $1.seq }
             .compactMap { checkpoint -> (Double, Double)? in
-                guard let lat = checkpoint.lat, let lng = checkpoint.lng else { return nil }
+                guard let coordinate = checkpoint.wgsLatLng else { return nil }
+                let lat = coordinate.lat
+                let lng = coordinate.lng
                 return (lat, lng)
             }
         guard coords.count >= 2 else { return [] }
@@ -2995,6 +4046,7 @@ private struct WeatherDetailSheet: View {
     var coordinate: CLLocationCoordinate2D? = nil
     let onRetry: (() async -> Void)?
     @Environment(\.dismiss) private var dismiss
+    @State private var riderProfileStore = RiderProfileStore.shared
     @State private var isRetrying = false
     @State private var isWarningExpanded = false
     @State private var airQuality: AirQualitySnapshot?
@@ -3072,13 +4124,11 @@ private struct WeatherDetailSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-
+        Group {
             if let weather {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 12) {
-                        heroCard(weather)
+                        weatherHero(weather)
 
                         if let warning = weather.warnings?.first {
                             warningCard(warning)
@@ -3098,11 +4148,14 @@ private struct WeatherDetailSheet: View {
                             .padding(.top, 6)
                     }
                     .padding(.horizontal, 16)
-                    .padding(.top, 2)
+                    .padding(.top, 10)
                     .padding(.bottom, 32)
                 }
             } else {
-                failureState
+                VStack(spacing: 0) {
+                    header
+                    failureState
+                }
             }
         }
         .background(pageBackground)
@@ -3115,8 +4168,11 @@ private struct WeatherDetailSheet: View {
 
     private var failureState: some View {
         VStack(spacing: 14) {
-            Image(systemName: "cloud")
-                .font(.system(size: 32, weight: .light))
+            Image("PhosphorWeatherCloud")
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 32, height: 32)
                 .foregroundStyle(Theme.textTertiary)
             Text(locationDenied ? "定位权限未开启" : "暂时无法获取天气")
                 .font(.system(size: 13))
@@ -3169,58 +4225,374 @@ private struct WeatherDetailSheet: View {
 
     // MARK: 顶部实况
 
-    private func heroCard(_ weather: WeatherSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(Int(weather.current.temperature2m.rounded()))°")
-                        .font(NumericType.display(62))
-                        .foregroundStyle(Theme.textPrimary)
+    // MARK: 顶部天空实况
+
+    /// 参照天空实况卡：整块天空渐变 + 暖阳光晕 + 虚线穹顶 + 两张白色指标卡。
+    private func weatherHero(_ weather: WeatherSnapshot) -> some View {
+        ZStack(alignment: .topLeading) {
+            skyBackdrop
+
+            GeometryReader { geo in
+                skyArc(size: geo.size)
+                skyBead
+                    .position(x: geo.size.width * 0.36, y: geo.size.height * 0.33)
+                skyIcon(weather)
+                    .position(x: geo.size.width * 0.17, y: 88)
+            }
+            .allowsHitTesting(false)
+
+            VStack(spacing: 0) {
+                heroTopRow
+                    .padding(.top, 12)
+
+                Spacer().frame(height: 62)
+
+                HStack(alignment: .top, spacing: 0) {
+                    HStack(alignment: .top, spacing: 1) {
+                        Text("\(Int(weather.current.temperature2m.rounded()))")
+                            .font(.system(size: 58, weight: .thin))
+                            .foregroundStyle(Color.white)
+                        Text("°")
+                            .font(.system(size: 27, weight: .thin))
+                            .foregroundStyle(Color.white.opacity(0.92))
+                            .padding(.top, 5)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .padding(.leading, 8)
+
+                    Spacer(minLength: 0)
+                }
+                .frame(height: 70, alignment: .top)
+
+                HStack(spacing: 8) {
                     Text(condition)
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Theme.textSecondary)
+                        .foregroundStyle(Color.white.opacity(0.86))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 8)
+
+                    Text(heroTimeText)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.82))
+                        .frame(maxWidth: .infinity, alignment: .center)
+
+                    Text(heroDateText)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.82))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
+                .frame(height: 16)
 
                 Spacer(minLength: 0)
 
-                Image(systemName: style.icon)
-                    .font(.system(size: 46, weight: .regular))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(style.tint)
-                    .padding(.top, 14)
-                    .accessibilityHidden(true)
+                HStack(spacing: 12) {
+                    airQualityMiniCard
+                    cloudMiniCard(weather.current.cloudCover)
+                }
+                .padding(.bottom, 10)
             }
-
-            HStack(spacing: 8) {
-                metricPill(
-                    icon: "thermometer.medium",
-                    text: "体感 \(Int(weather.current.apparentTemperature.rounded()))°"
-                )
-                metricPill(
-                    icon: "figure.outdoor.cycle",
-                    text: Suitability.shortLabel(Suitability.score(weather))
-                )
-                Spacer(minLength: 0)
-            }
-            .padding(.top, 14)
+            .padding(.horizontal, 16)
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [style.tint.opacity(0.14), Color.white],
-                        startPoint: .topTrailing,
-                        endPoint: .bottomLeading
+        .frame(height: 324)
+        .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+        .shadow(color: Color.black.opacity(0.16), radius: 22, x: 0, y: 12)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var skyBackdrop: some View {
+        ZStack {
+            LinearGradient(
+                stops: [
+                    .init(color: Color(red: 0.13, green: 0.36, blue: 0.68), location: 0.0),
+                    .init(color: Color(red: 0.27, green: 0.56, blue: 0.84), location: 0.40),
+                    .init(color: Color(red: 0.63, green: 0.81, blue: 0.93), location: 0.72),
+                    .init(color: Color(red: 0.86, green: 0.93, blue: 0.98), location: 1.0)
+                ],
+                startPoint: .topTrailing,
+                endPoint: .bottomLeading
+            )
+
+            GeometryReader { geo in
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                Color(red: 1.0, green: 0.88, blue: 0.58).opacity(0.55),
+                                Color(red: 1.0, green: 0.82, blue: 0.42).opacity(0.12),
+                                Color.clear
+                            ],
+                            center: .center,
+                            startRadius: 0,
+                            endRadius: 150
+                        )
                     )
-                )
+                    .frame(width: 300, height: 300)
+                    .position(x: geo.size.width * 0.17, y: 88)
+
+                Ellipse()
+                    .fill(
+                        RadialGradient(
+                            colors: [Color.white.opacity(0.22), Color.white.opacity(0)],
+                            center: .center,
+                            startRadius: 0,
+                            endRadius: 110
+                        )
+                    )
+                    .frame(width: 240, height: 90)
+                    .position(x: geo.size.width * 0.82, y: geo.size.height * 0.26)
+            }
+        }
+    }
+
+    private func skyArc(size: CGSize) -> some View {
+        Path { path in
+            path.move(to: CGPoint(x: size.width * 0.18, y: size.height * 0.60))
+            path.addQuadCurve(
+                to: CGPoint(x: size.width * 0.92, y: size.height * 0.60),
+                control: CGPoint(x: size.width * 0.55, y: size.height * 0.02)
+            )
+        }
+        .stroke(
+            Color.white.opacity(0.30),
+            style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [5, 6])
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
-                .stroke(Color.white.opacity(0.7), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.04), radius: 10, y: 3)
+    }
+
+    private var skyBead: some View {
+        Circle()
+            .fill(Color.white.opacity(0.16))
+            .overlay(Circle().stroke(Color.white.opacity(0.28), lineWidth: 1))
+            .frame(width: 20, height: 20)
+            .background(
+                Circle()
+                    .fill(Color.white.opacity(0.10))
+                    .frame(width: 34, height: 34)
+                    .blur(radius: 4)
+            )
+    }
+
+    @ViewBuilder
+    private func skyIcon(_ weather: WeatherSnapshot) -> some View {
+        Image(style.icon)
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 52, height: 52)
+            .foregroundStyle(Color.white.opacity(0.9))
+            .shadow(color: style.tint.opacity(0.45), radius: 16)
+            .frame(width: 70, height: 70)
+    }
+
+    private var heroTopRow: some View {
+        ZStack {
+            HStack(spacing: 4) {
+                Image(systemName: "mappin.and.ellipse")
+                    .font(.system(size: 10, weight: .semibold))
+                Text(placeName ?? "当前位置")
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(Color.white.opacity(0.88))
+
+            HStack {
+                Spacer(minLength: 0)
+                RiderPortraitView(style: riderProfileStore.me.avatar, size: 32)
+                    .overlay(Circle().stroke(Color.white.opacity(0.8), lineWidth: 1.4))
+                    .shadow(color: Color.black.opacity(0.16), radius: 6, x: 0, y: 2)
+            }
+        }
+        .frame(height: 34)
+    }
+
+    private var heroTimeText: String {
+        Self.heroTimeFormatter.string(from: .now)
+    }
+
+    private static let heroTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    private var heroDateText: String {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: .now)
+        return "\(parts.year ?? 2026)年\(parts.month ?? 1)月\(parts.day ?? 1)日"
+    }
+
+    private var airQualityMiniCard: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Text("空气质量指数")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.12, green: 0.15, blue: 0.19))
+                Spacer(minLength: 2)
+                Image("PhosphorWeatherSun")
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 14, height: 14)
+                    .foregroundStyle(Color.black.opacity(0.50))
+            }
+
+            if let aqi = airQuality?.current.usAqi {
+                Text("\(aqi)")
+                    .font(.system(size: 30, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color(red: 0.10, green: 0.13, blue: 0.17))
+                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    Text(aqiMiniLabel(aqi))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.black.opacity(0.42))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                    Spacer(minLength: 0)
+                    aqiHeroBar(aqi)
+                        .frame(width: 78)
+                }
+            } else {
+                Text(isLoadingAirQuality ? "…" : "—")
+                    .font(.system(size: 30, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.black.opacity(0.55))
+                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    Text(isLoadingAirQuality ? "正在获取" : "暂无数据")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.black.opacity(0.38))
+                    Spacer(minLength: 0)
+                    aqiHeroBar(nil)
+                        .frame(width: 78)
+                }
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 94, alignment: .topLeading)
+        .background(Color.white.opacity(0.93), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .shadow(color: Color.black.opacity(0.06), radius: 10, x: 0, y: 4)
+    }
+
+    private func cloudMiniCard(_ value: Double?) -> some View {
+        let cover = min(100, max(0, value ?? 0))
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Text("云量")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.12, green: 0.15, blue: 0.19))
+                Spacer(minLength: 2)
+                Image("PhosphorWeatherCloud")
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 14, height: 14)
+                    .foregroundStyle(Color.black.opacity(0.50))
+            }
+
+            if value != nil {
+                Text("\(Int(cover.rounded()))%")
+                    .font(.system(size: 30, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color(red: 0.10, green: 0.13, blue: 0.17))
+                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    Text(cloudNote(cover))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.black.opacity(0.42))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Spacer(minLength: 0)
+                    cloudHeroBar(cover)
+                        .frame(width: 84)
+                }
+            } else {
+                Text("—")
+                    .font(.system(size: 30, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.black.opacity(0.55))
+                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    Text("暂无数据")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.black.opacity(0.38))
+                    Spacer(minLength: 0)
+                    cloudHeroBar(0)
+                        .frame(width: 84)
+                }
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 94, alignment: .topLeading)
+        .background(Color.white.opacity(0.93), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .shadow(color: Color.black.opacity(0.06), radius: 10, x: 0, y: 4)
+    }
+
+    private func aqiHeroBar(_ aqi: Int?) -> some View {
+        GeometryReader { geo in
+            let ratio = min(1, max(0, Double(aqi ?? 0) / 300))
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.44, green: 0.85, blue: 0.62),
+                                Color(red: 0.86, green: 0.85, blue: 0.38),
+                                Color(red: 0.95, green: 0.62, blue: 0.27),
+                                Color(red: 0.83, green: 0.25, blue: 0.55),
+                                Color(red: 0.55, green: 0.27, blue: 0.72)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .opacity(aqi == nil ? 0.35 : 1)
+
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 9, height: 9)
+                    .shadow(color: Color.black.opacity(0.14), radius: 2, x: 0, y: 1)
+                    .offset(x: max(0, min(geo.size.width - 9, geo.size.width * ratio - 4.5)))
+                    .opacity(aqi == nil ? 0 : 1)
+            }
+        }
+        .frame(height: 9)
+        .accessibilityHidden(true)
+    }
+
+    private func aqiMiniLabel(_ aqi: Int) -> String {
+        switch aqi {
+        case ..<51: return "良好"
+        case ..<101: return "中等"
+        case ..<151: return "敏感人群"
+        case ..<201: return "不健康"
+        case ..<301: return "非常不健康"
+        default: return "危险"
+        }
+    }
+
+    private func cloudHeroBar(_ cover: Double) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.black.opacity(0.06))
+
+                Capsule()
+                    .fill(Color(red: 0.42, green: 0.71, blue: 0.94))
+                    .frame(width: max(8, geo.size.width * cover / 100))
+
+                Circle()
+                    .fill(Color(red: 0.38, green: 0.68, blue: 0.93))
+                    .frame(width: 9, height: 9)
+                    .shadow(color: Color.black.opacity(0.10), radius: 2, x: 0, y: 1)
+                    .offset(x: max(0, min(geo.size.width - 9, geo.size.width * cover / 100 - 4.5)))
+            }
+        }
+        .frame(height: 9)
+        .accessibilityHidden(true)
     }
 
     private func metricPill(icon: String, text: String) -> some View {
@@ -3280,13 +4652,6 @@ private struct WeatherDetailSheet: View {
             windCard(weather)
             humidityCard(weather)
 
-            if coordinate != nil {
-                airQualityCard
-            }
-
-            if let cloud = weather.current.cloudCover {
-                cloudCard(cloud)
-            }
             if weather.current.precipitation != nil {
                 precipitationCard(weather)
             }
@@ -3902,9 +5267,11 @@ private struct WeatherDetailSheet: View {
                             Text(hourLabel(hour.time))
                                 .font(.system(size: 11))
                                 .foregroundStyle(Theme.textSecondary)
-                            Image(systemName: hourStyle.icon)
-                                .font(.system(size: 18, weight: .light))
-                                .symbolRenderingMode(.hierarchical)
+                            Image(hourStyle.icon)
+                                .renderingMode(.template)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 18, height: 18)
                                 .foregroundStyle(hourStyle.tint)
                                 .frame(height: 24)
                             Text("\(Int(hour.temp.rounded()))°")
@@ -4609,8 +5976,8 @@ private struct NearbyActivityMapScreen: View {
     @State private var camera: MapCameraPosition = .automatic
     @State private var centeredOnce = false
 
-    private var layer: NearbyMapLayer {
-        NearbyMapLayer(rawValue: layerRawValue) ?? .monochrome
+    private var layer: WellwayMapLayer {
+        WellwayMapLayer(rawValue: layerRawValue) ?? .standard
     }
 
     private var totalRiders: Int {
@@ -4649,12 +6016,12 @@ private struct NearbyActivityMapScreen: View {
     private var mapContent: some View {
         if let coordinate {
             Map(position: $camera) {
-                Annotation("", coordinate: coordinate, anchor: .center) {
+                Annotation("", coordinate: GeoCoordinate.wgs84ToGCJ02(coordinate), anchor: .center) {
                     selfMarker
                 }
             }
             .mapStyle(layer.mapStyle)
-            .saturation(layer == .monochrome ? 0 : 1)
+            .environment(\.colorScheme, layer.colorScheme)
             .id(layer)
             .mapControlVisibility(.hidden)
             .accessibilityLabel("\(placeText)附近骑行动态地图")
@@ -4736,7 +6103,7 @@ private struct NearbyActivityMapScreen: View {
 
     private var layerMenu: some View {
         Menu {
-            ForEach(NearbyMapLayer.allCases) { option in
+            ForEach(WellwayMapLayer.allCases) { option in
                 Button {
                     guard option != layer else { return }
                     Haptics.selection()
@@ -4770,7 +6137,7 @@ private struct NearbyActivityMapScreen: View {
         }
         .accessibilityLabel("地图图层")
         .accessibilityValue(layer.title)
-        .accessibilityHint("切换黑白、标准或卫星地图")
+        .accessibilityHint("切换浅色、深色、标准或卫星地图")
     }
 
     private var recenterButton: some View {
@@ -4912,8 +6279,9 @@ private struct NearbyActivityMapScreen: View {
 
     private func centerCamera(animated: Bool) {
         guard let coordinate else { return }
+        let mapCoordinate = GeoCoordinate.wgs84ToGCJ02(coordinate)
         let position = MapCameraPosition.region(MKCoordinateRegion(
-            center: coordinate,
+            center: mapCoordinate,
             span: MKCoordinateSpan(latitudeDelta: 0.12, longitudeDelta: 0.12)
         ))
         if animated {

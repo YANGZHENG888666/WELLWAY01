@@ -1,5 +1,4 @@
 import SwiftUI
-import PhotosUI
 
 /// 个人中心(Figma「个人中心」112:1067,按节点数据 1:1 还原)
 /// 头像 + 昵称/账号 + 绑定邮箱卡 + 菜单(我的车辆/我的徽章/我的骑行记录/设置)
@@ -16,10 +15,8 @@ struct ProfileView: View {
     @State private var showDeleteFailed = false
     @State private var isDeletingAccount = false
     @State private var showSignOutConfirm = false
-    @State private var avatarImage: UIImage?
-    @State private var avatarItem: PhotosPickerItem?
-    @State private var isUploadingAvatar = false
-    @State private var showAvatarError = false
+    @State private var riderStore = RiderProfileStore.shared
+    @State private var showAvatarPicker = false
     /// 账号级骑行合计；加载失败时整条隐藏，不显示一排破折号
     @State private var rideTotals: RideTotals?
 
@@ -50,54 +47,33 @@ struct ProfileView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Color.clear.frame(height: 0).id("profile-top")
-                    // 身份区：头像 + 昵称/账号 + 编辑。头像下角一个相机标记即可，不写提示小字。
+                    // 身份区：预设头像 + 昵称/账号 + 编辑。点击头像打开预设头像选择器。
                     HStack(spacing: 16) {
-                        PhotosPicker(selection: $avatarItem, matching: .images) {
+                        Button {
+                            showAvatarPicker = true
+                        } label: {
                             ZStack(alignment: .bottomTrailing) {
-                                Circle()
-                                    .fill(Theme.cardStroke)
-                                    .frame(width: 76, height: 76)
+                                RiderPortraitView(style: riderStore.me.avatar, size: 76)
                                     .overlay {
-                                        if let avatarImage {
-                                            Image(uiImage: avatarImage)
-                                                .resizable()
-                                                .scaledToFill()
-                                        } else {
-                                            Text(String(nickname.prefix(1)))
-                                                .font(.system(size: 30, weight: .bold))
-                                                .foregroundColor(Theme.ink)
-                                        }
+                                        Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5)
                                     }
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .frame(width: 22, height: 22)
+                                    .background(Color.black)
                                     .clipShape(Circle())
-                                if isUploadingAvatar {
-                                    ProgressView()
-                                        .tint(.white)
-                                        .frame(width: 24, height: 24)
-                                        .background(Color.black)
-                                        .clipShape(Circle())
-                                        .offset(x: 2, y: 2)
-                                } else {
-                                    Image(systemName: "camera.fill")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .foregroundColor(.white)
-                                        .frame(width: 22, height: 22)
-                                        .background(Color.black)
-                                        .clipShape(Circle())
-                                        // 灰色头像上用一圈白色描边托住黑色相机标，边界更干净
-                                        .padding(2)
-                                        .background(Color.white)
-                                        .clipShape(Circle())
-                                        .offset(x: 1, y: 1)
-                                }
+                                    .padding(2)
+                                    .background(Color.white)
+                                    .clipShape(Circle())
+                                    .offset(x: 1, y: 1)
                             }
-                            // 头像圆形以外仍有透明的 76×76 方框：补上内容形状，
-                            // 让整块头像区域都可点，避免只点到圆内或相机角标才响应。
                             .frame(width: 76, height: 76)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(SolidPressStyle())
                         .accessibilityLabel("更换头像")
-                        .accessibilityHint("从相册选择一张新头像")
+                        .accessibilityHint("从预设头像中选择")
 
                         Button {
                             nicknameDraft = nickname
@@ -348,38 +324,12 @@ struct ProfileView: View {
             .task {
                 await refreshProfile()
             }
-            .onChange(of: avatarItem) { _, newItem in
-                guard let newItem else { return }
-                Task {
-                    isUploadingAvatar = true
-                    defer {
-                        isUploadingAvatar = false
-                        avatarItem = nil
-                    }
-                    guard let raw = try? await newItem.loadTransferable(type: Data.self),
-                          let jpeg = Self.normalizedAvatarData(raw) else {
-                        showAvatarError = true
-                        return
-                    }
-                    let ok = await auth.updateAvatar(imageData: jpeg)
-                    if ok {
-                        // 上传数据就在内存里，先立即回显，避免再下载一次造成“看起来失败”
-                        if let local = UIImage(data: jpeg) {
-                            avatarImage = local
-                        } else {
-                            avatarImage = await auth.loadAvatarImage()
-                        }
-                    } else {
-                        showAvatarError = true
-                    }
+            .sheet(isPresented: $showAvatarPicker) {
+                PresetAvatarPickerSheet(current: riderStore.me.avatar) { style in
+                    riderStore.me.avatar = style
+                    Task { await auth.updatePresetAvatar(style) }
                 }
             }
-            .wellwayDialog(
-                isPresented: $showAvatarError,
-                title: "头像更新失败",
-                message: auth.errorMessage ?? "图片读取失败，请换一张试试",
-                buttons: []
-            )
             .wellwayDialog(
                 isPresented: $showNicknameError,
                 title: "昵称更新失败",
@@ -425,25 +375,6 @@ struct ProfileView: View {
     /// 刷新昵称、绑定状态与头像；失败时保留当前本地展示，不清空用户资料
     private func refreshProfile() async {
         await auth.refreshProfile()
-        if let img = await auth.loadAvatarImage() {
-            avatarImage = img
-        }
-    }
-
-    /// 头像统一压缩为 512×512 JPEG,避免原图过大导致上传失败
-    private static func normalizedAvatarData(_ data: Data) -> Data? {
-        guard let image = UIImage(data: data) else { return nil }
-        let side: CGFloat = 512
-        let scale = max(side / image.size.width, side / image.size.height)
-        let target = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = 1
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
-        let squared = renderer.image { _ in
-            let origin = CGPoint(x: (side - target.width) / 2, y: (side - target.height) / 2)
-            image.draw(in: CGRect(origin: origin, size: target))
-        }
-        return squared.jpegData(compressionQuality: 0.85)
     }
 
     /// 全宽账本行：16pt 标题 + 弱化箭头，不加卡片、不加前置图标

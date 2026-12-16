@@ -31,7 +31,7 @@ struct NearbyRoutesDestination: Identifiable, Equatable {
 
 /// 路线列表(Figma「路线列表-卡片模式」/「路线列表-列表模式」/「搜索无结果」)
 /// 统一白色主题：白底 + 白色圆角卡片(深色地图预览 + 白色轨迹 + 快慢翻滚动效)
-/// 卡片模式：纵向卡片流，向上滑动时卡片收缩淡出；列表模式：搜索框 + 省份/城市/难度/里程筛选
+/// 卡片模式：纵向卡片流，向上滑动时卡片收缩淡出；列表模式：搜索框 + 省份/城市/里程筛选
 struct RoutesView: View {
     @Environment(AuthManager.self) private var auth
     /// 全局骑行会话：存在时交给 Tab 层承载 HUD，自由骑行也能收起后切页。
@@ -105,7 +105,6 @@ struct RoutesView: View {
     @State private var section = LaunchArguments.all.contains("-routesexplore") ? "探索" : "热门"
     @State private var showFreeRide = false
     @State private var showFreeRideLocationDenied = false
-    @State private var difficultyFilter = "全部"
     @State private var provinceFilter = "全部"
     @State private var cityFilter = "全部"
     @State private var distanceFilter = "不限"
@@ -166,7 +165,6 @@ struct RoutesView: View {
             if favoritesOnly, favorites?.isFavorite(route.id) != true {
                 return false
             }
-            let matchesDifficulty = difficultyFilter == "全部" || route.difficulty == difficultyFilter
             let normalizedProvince = normalizedAdministrativeName(provinceFilter)
             let normalizedCity = normalizedAdministrativeName(cityFilter)
             let routeProvince = normalizedAdministrativeName(route.province)
@@ -202,10 +200,9 @@ struct RoutesView: View {
             let matchesKeyword = keyword.isEmpty
                 || route.name.localizedCaseInsensitiveContains(keyword)
                 || matchesRegionKeyword
-                || (route.difficulty).localizedCaseInsensitiveContains(keyword)
                 || (route.startName ?? "").localizedCaseInsensitiveContains(keyword)
                 || (route.endName ?? "").localizedCaseInsensitiveContains(keyword)
-            return matchesDifficulty && matchesProvince && matchesCity && matchesDistance && matchesKeyword
+            return matchesProvince && matchesCity && matchesDistance && matchesKeyword
         }
     }
 
@@ -217,7 +214,6 @@ struct RoutesView: View {
     private var hasOnlyFavoriteFilter: Bool {
         favoritesOnly
             && !hasKeyword
-            && difficultyFilter == "全部"
             && provinceFilter == "全部"
             && cityFilter == "全部"
             && distanceFilter == "不限"
@@ -225,7 +221,6 @@ struct RoutesView: View {
 
     private func resetRouteFilters() {
         searchText = ""
-        difficultyFilter = "全部"
         provinceFilter = "全部"
         cityFilter = "全部"
         distanceFilter = "不限"
@@ -422,8 +417,8 @@ struct RoutesView: View {
                     startFreeRide()
                 } label: {
                     HStack(spacing: 14) {
-                        Image(systemName: "location.north.line.fill")
-                            .font(.system(size: 20, weight: .semibold))
+                        WellwayNavArrow()
+                            .frame(width: 24, height: 22)
                             .foregroundStyle(Color.white)
                             .frame(width: 52, height: 52)
                             .background(Color.white.opacity(0.12))
@@ -616,6 +611,7 @@ struct RoutesView: View {
             if !picksDestination {
                 DesignSegmentedControl(options: ["热门", "探索"], selection: $section)
                     .frame(maxWidth: .infinity)
+                    .padding(.top, segmentedControlTopPadding)
             }
             if (section == "热门" || picksDestination), !routes.isEmpty {
                 // 没有路线可筛时，搜索与筛选只会制造可点但不产生结果的控件。
@@ -626,6 +622,12 @@ struct RoutesView: View {
         }
         .padding(.bottom, 8)
         .background(Color.white)
+    }
+
+    private var segmentedControlTopPadding: CGFloat {
+        guard !inSheet else { return 0 }
+        let compactHeaderHeight = max(48, DesignPageHeader.compactTitleCenterY + 24)
+        return DesignPageHeader.compactTitleCenterY + 14 - compactHeaderHeight
     }
 
     private var resolvedTitle: String {
@@ -677,11 +679,9 @@ struct RoutesView: View {
     }
 
     private var filterChips: some View {
-        // 三项等宽圆角按钮铺满整行，左右贴齐内容边距：筛选入口一眼看全，
-        // 不再横向滚动；长地名在按钮内部省略，也不会把后两项挤出屏幕。
+        // 两项等宽圆角按钮铺满整行，左右贴齐内容边距。
         HStack(spacing: 8) {
             regionChip
-            filterChip("难度", selection: $difficultyFilter, options: ["全部", "简单", "中等", "困难"])
             filterChip("里程", selection: $distanceFilter, options: ["不限", "20 km 内", "50 km 内", "100 km 内"])
         }
         .padding(.horizontal, 20)
@@ -846,7 +846,7 @@ struct RoutesView: View {
         let km = Double(route.distanceM) / 1000
         let value = km == km.rounded() ? String(format: "%.0f", km) : String(format: "%.1f", km)
         let distance = value + (spoken ? " 公里" : " km")
-        return [regionText(route), distance, route.difficulty]
+        return [regionText(route), distance]
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             .joined(separator: "  ")
     }
@@ -861,21 +861,11 @@ struct RoutesView: View {
     // MARK: - 文案
 
     private func metaText(_ route: Route) -> String {
-        String(format: "%.1f km  爬升 %d m  难度 %@", Double(route.distanceM) / 1000, route.elevationM, route.difficulty)
+        String(format: "%.1f km  爬升 %d m", Double(route.distanceM) / 1000, route.elevationM)
     }
 
     private func listMetaText(_ route: Route) -> String {
         String(format: "%.1f km  爬升 %d m", Double(route.distanceM) / 1000, route.elevationM)
-    }
-
-    /// 难度评级：简单 2 / 中等 3 / 困难 4(共 5 格，与设计稿难度文案一致)
-    private func difficultyLevel(_ route: Route) -> Int {
-        switch route.difficulty {
-        case "简单": return 2
-        case "中等": return 3
-        case "困难": return 4
-        default: return 2
-        }
     }
 
     /// 出发建议：依据拥堵峰值时段给出提示(纯本地启发式，不依赖网络)
@@ -933,7 +923,7 @@ struct RoutesView: View {
         let client = auth.client
         async let routesTask: [Route] = client
             .from("routes")
-            .select("id, name, start_name, end_name, distance_m, elevation_m, difficulty, duration_min, map_url, cover_image_url, province, city")
+            .select("id, name, start_name, end_name, distance_m, elevation_m, duration_min, map_url, cover_image_url, province, city")
             .eq("is_active", value: true)
             .order("id")
             .execute()
@@ -998,7 +988,9 @@ private struct RoutesBottomScrollEdgeEffect: ViewModifier {
 /// 把打卡点经纬度归一化为 0~1 单位点(纬度翻转，保证 y 向下)
 private func trackUnitPoints(_ checkpoints: [Checkpoint]) -> [CGPoint] {
     let coords = checkpoints.compactMap { cp -> (lat: Double, lng: Double)? in
-        guard let lat = cp.lat, let lng = cp.lng else { return nil }
+        guard let coordinate = cp.wgsLatLng else { return nil }
+        let lat = coordinate.lat
+        let lng = coordinate.lng
         return (lat, lng)
     }
     guard coords.count >= 2 else { return [] }
@@ -1293,18 +1285,34 @@ struct RouteMapFullscreenView: View {
     let route: Route
     let checkpoints: [Checkpoint]
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(WellwayMapLayer.storageKey)
+    private var mapLayerRawValue = WellwayMapLayer.standard.rawValue
 
     @State private var camera: MapCameraPosition = .automatic
     @State private var roadCoordinates: [CLLocationCoordinate2D] = []
 
+    private var mapLayer: WellwayMapLayer {
+        WellwayMapLayer(rawValue: mapLayerRawValue) ?? .standard
+    }
+
+    private var routeHaloColor: Color {
+        mapLayer.usesLightBasemap ? Color.white.opacity(0.92) : Color.black.opacity(0.62)
+    }
+
+    private var routeLineColor: Color {
+        mapLayer.usesLightBasemap ? Color(white: 0.10) : .white
+    }
+
     private var checkpointCoordinates: [CLLocationCoordinate2D] {
         checkpoints
             .sorted { $0.seq < $1.seq }
-            .compactMap { checkpoint in
-                guard let lat = checkpoint.lat, let lng = checkpoint.lng,
-                      lat != 0, lng != 0 else { return nil }
-                return CLLocationCoordinate2D(latitude: lat, longitude: lng)
-            }
+            .compactMap { $0.mapCoordinate }
+    }
+
+    private var checkpointWGS: [CLLocationCoordinate2D] {
+        checkpoints
+            .sorted { $0.seq < $1.seq }
+            .compactMap { $0.wgsCoordinate }
     }
 
     private var displayCoordinates: [CLLocationCoordinate2D] {
@@ -1316,9 +1324,9 @@ struct RouteMapFullscreenView: View {
             Map(position: $camera) {
                 if displayCoordinates.count >= 2 {
                     MapPolyline(coordinates: displayCoordinates)
-                        .stroke(Color.black.opacity(0.55), style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round))
+                        .stroke(routeHaloColor, style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round))
                     MapPolyline(coordinates: displayCoordinates)
-                        .stroke(Color.white, style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
+                        .stroke(routeLineColor, style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
                 }
 
                 ForEach(Array(checkpointCoordinates.enumerated()), id: \.offset) { index, coordinate in
@@ -1327,14 +1335,10 @@ struct RouteMapFullscreenView: View {
                     }
                 }
             }
-            .mapStyle(.standard(
-                elevation: .flat,
-                emphasis: .muted,
-                pointsOfInterest: .excludingAll,
-                showsTraffic: false
-            ))
+            .mapStyle(mapLayer.mapStyle)
+            .environment(\.colorScheme, mapLayer.colorScheme)
+            .id(mapLayer)
             .mapControlVisibility(.hidden)
-            .preferredColorScheme(.dark)
             .ignoresSafeArea()
 
             LinearGradient(
@@ -1376,6 +1380,35 @@ struct RouteMapFullscreenView: View {
                     .accessibilityLabel("关闭")
 
                     Spacer()
+
+                    Menu {
+                        ForEach(WellwayMapLayer.allCases) { layer in
+                            Button {
+                                guard layer != mapLayer else { return }
+                                Haptics.selection()
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    mapLayerRawValue = layer.rawValue
+                                }
+                            } label: {
+                                Label(
+                                    layer.title,
+                                    systemImage: layer == mapLayer ? "checkmark" : layer.icon
+                                )
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "square.3.layers.3d")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(width: 36, height: 36)
+                            .background(Color.black.opacity(0.42))
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                            .frame(width: 48, height: 48)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("地图图层")
+                    .accessibilityValue(mapLayer.title)
                 }
                 .padding(.horizontal, 15)
                 .padding(.top, 7)
@@ -1447,42 +1480,14 @@ struct RouteMapFullscreenView: View {
 
     /// 全览优先使用真实道路算路，失败时退回途经点连线，保证页面始终可用。
     private func loadRoadRoute() async {
-        let points = checkpointCoordinates
+        let points = checkpointWGS
         guard points.count >= 2 else { return }
 
-        do {
-            var merged: [CLLocationCoordinate2D] = []
-            for index in 0..<(points.count - 1) {
-                let request = MKDirections.Request()
-                request.source = MKMapItem(placemark: MKPlacemark(coordinate: points[index]))
-                request.destination = MKMapItem(placemark: MKPlacemark(coordinate: points[index + 1]))
-                request.transportType = .automobile
-                request.requestsAlternateRoutes = false
-
-                let response = try await MKDirections(request: request).calculate()
-                guard let first = response.routes.first, first.polyline.pointCount >= 2 else { continue }
-                let count = first.polyline.pointCount
-                var segment = [CLLocationCoordinate2D](repeating: points[index], count: count)
-                first.polyline.getCoordinates(&segment, range: NSRange(location: 0, length: count))
-                if !merged.isEmpty { segment.removeFirst() }
-                merged.append(contentsOf: segment)
-            }
-            guard merged.count >= 2 else { return }
-            let simplified = sampleRoute(merged, limit: 260)
-            await MainActor.run {
-                roadCoordinates = simplified
-                camera = .region(fittedRegion(for: simplified))
-            }
-        } catch {
-            return
-        }
-    }
-
-    private func sampleRoute(_ coordinates: [CLLocationCoordinate2D], limit: Int) -> [CLLocationCoordinate2D] {
-        guard coordinates.count > limit, limit > 1 else { return coordinates }
-        let step = Double(coordinates.count - 1) / Double(limit - 1)
-        return (0..<limit).map { index in
-            coordinates[min(Int(round(Double(index) * step)), coordinates.count - 1)]
+        let simplified = await RoadRouteService.route(through: points)
+        guard !Task.isCancelled, simplified.count >= 2 else { return }
+        await MainActor.run {
+            roadCoordinates = simplified
+            camera = .region(fittedRegion(for: simplified))
         }
     }
 
@@ -1575,7 +1580,7 @@ struct RouteListCard: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
-                // 选路线时"在哪、多远、难度"是决策信息，保留一行副标题
+                // 选路线时"在哪、多远"是决策信息，保留一行副标题
                 Text(subtitle)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Theme.textSecondary)
@@ -1620,11 +1625,17 @@ struct RouteThumbnailView: View {
     /// 避免起终点标记落进渐变与文字区域。
     var reservesBottomArea: Bool = false
     var loadsRemoteImage: Bool = true
+    @AppStorage(WellwayMapLayer.storageKey)
+    private var mapLayerRawValue = WellwayMapLayer.standard.rawValue
 
     /// 后台上传的封面：下载完成后必须写回状态，否则首帧渲染不会刷新
     @State private var coverImage: UIImage?
     /// 没有封面时用真实地图快照，而不是深色赛道示意图。
     @State private var mapImage: UIImage?
+
+    private var mapLayer: WellwayMapLayer {
+        WellwayMapLayer(rawValue: mapLayerRawValue) ?? .standard
+    }
 
     private var remoteURL: URL? {
         // map_url 是整页导出的旧路线图：铺满会把两端裁掉，也会盖住起终点标记。
@@ -1650,21 +1661,17 @@ struct RouteThumbnailView: View {
         trackUnitPoints(checkpoints.sorted { $0.seq < $1.seq })
     }
 
-    private var trackCoordinates: [CLLocationCoordinate2D] {
+    private var trackWGS: [CLLocationCoordinate2D] {
         checkpoints
             .sorted { $0.seq < $1.seq }
-            .compactMap { checkpoint in
-                guard let lat = checkpoint.lat, let lng = checkpoint.lng,
-                      abs(lat) <= 90, abs(lng) <= 180 else { return nil }
-                return CLLocationCoordinate2D(latitude: lat, longitude: lng)
-            }
+            .compactMap { $0.wgsCoordinate }
     }
 
     private func mapTaskKey(_ size: CGSize) -> String {
-        let rounded = trackCoordinates.map {
+        let rounded = trackWGS.map {
             "\(Int(($0.latitude * 100_000).rounded())):\(Int(($0.longitude * 100_000).rounded()))"
         }.joined(separator: ",")
-        return "\(Int(size.width.rounded()))x\(Int(size.height.rounded()))-\(rounded)"
+        return "\(mapLayer.rawValue)-\(Int(size.width.rounded()))x\(Int(size.height.rounded()))-\(rounded)"
     }
 
     private func trackRect(in size: CGSize) -> CGRect {
@@ -1698,7 +1705,7 @@ struct RouteThumbnailView: View {
             let rect = trackRect(in: size)
 
             ZStack {
-                Theme.bandBackground
+                mapLayer.usesLightBasemap ? Theme.bandBackground : Theme.darkBackground
 
                 if let mapImage {
                     Image(uiImage: mapImage)
@@ -1713,9 +1720,9 @@ struct RouteThumbnailView: View {
                         startDot: CGPoint(x: rect.minX, y: rect.maxY),
                         endDot: CGPoint(x: rect.maxX, y: rect.minY),
                         dotSize: max(13, size.height * 0.12),
-                        trackColor: Theme.textPrimary,
+                        trackColor: mapLayer.usesLightBasemap ? Theme.textPrimary : .white,
                         startColor: Theme.success,
-                        endColor: Theme.textPrimary
+                        endColor: mapLayer.usesLightBasemap ? Theme.textPrimary : .white
                     )
                 }
 
@@ -1726,10 +1733,13 @@ struct RouteThumbnailView: View {
                 }
             }
             .task(id: mapTaskKey(size)) {
-                guard downloadedCover == nil, mapImage == nil, trackCoordinates.count >= 2 else { return }
+                guard downloadedCover == nil, trackWGS.count >= 2 else { return }
+                let road = await RoadRouteService.route(through: trackWGS)
+                guard !Task.isCancelled else { return }
                 mapImage = await RouteSnapshotRenderer.render(
-                    track: trackCoordinates,
-                    size: size
+                    track: road,
+                    size: size,
+                    layer: mapLayer
                 )
             }
         }
@@ -1752,16 +1762,18 @@ struct RouteThumbnailView: View {
 private enum RouteSnapshotRenderer {
     private static let cache = NSCache<NSString, UIImage>()
 
-    static func render(track: [CLLocationCoordinate2D], size: CGSize) async -> UIImage? {
+    static func render(
+        track: [CLLocationCoordinate2D],
+        size: CGSize,
+        layer: WellwayMapLayer
+    ) async -> UIImage? {
         guard track.count >= 2, size.width >= 24, size.height >= 24 else { return nil }
         let lats = track.map(\.latitude)
         let lngs = track.map(\.longitude)
         guard let minLat = lats.min(), let maxLat = lats.max(),
               let minLng = lngs.min(), let maxLng = lngs.max() else { return nil }
 
-        let key = "\(Int(size.width.rounded()))x\(Int(size.height.rounded()))-"
-            + track.map { "\(Int(($0.latitude * 100_000).rounded())):\(Int(($0.longitude * 100_000).rounded()))" }
-                .joined(separator: ",") as NSString
+        let key = cacheKey(track: track, size: size, layer: layer)
         if let hit = cache.object(forKey: key) { return hit }
 
         let center = CLLocationCoordinate2D(
@@ -1777,8 +1789,8 @@ private enum RouteSnapshotRenderer {
         options.region = MKCoordinateRegion(center: center, span: span)
         options.size = size
         options.scale = max(UIScreen.main.scale, 2)
-        options.traitCollection = UITraitCollection(userInterfaceStyle: .light)
-        options.mapType = .standard
+        options.preferredConfiguration = layer.mapConfiguration
+        options.traitCollection = UITraitCollection(userInterfaceStyle: layer.interfaceStyle)
         options.showsBuildings = false
         options.pointOfInterestFilter = .excludingAll
 
@@ -1804,22 +1816,49 @@ private enum RouteSnapshotRenderer {
             path.lineCapStyle = .round
             path.lineJoinStyle = .round
 
-            UIColor.white.withAlphaComponent(0.92).setStroke()
+            let haloColor = layer.usesLightBasemap
+                ? UIColor.white.withAlphaComponent(0.92)
+                : UIColor.black.withAlphaComponent(0.62)
+            let lineColor = layer.usesLightBasemap
+                ? UIColor(white: 0.10, alpha: 0.92)
+                : UIColor.white.withAlphaComponent(0.95)
+            let ringColor = layer.usesLightBasemap
+                ? UIColor.white
+                : UIColor.black.withAlphaComponent(0.62)
+
+            haloColor.setStroke()
             path.lineWidth = 6
             path.stroke()
-            UIColor(white: 0.10, alpha: 0.92).setStroke()
+            lineColor.setStroke()
             path.lineWidth = 2.6
             path.stroke()
 
-            drawDot(start, color: UIColor(red: 0.98, green: 0.16, blue: 0.32, alpha: 1), radius: 4.5)
-            drawDot(end, color: UIColor(white: 0.10, alpha: 1), radius: 3.8)
+            drawDot(start, color: UIColor(red: 0.98, green: 0.16, blue: 0.32, alpha: 1), radius: 4.5, ringColor: ringColor)
+            drawDot(end, color: layer.usesLightBasemap ? UIColor(white: 0.10, alpha: 1) : .white, radius: 3.8, ringColor: ringColor)
         }
         cache.setObject(image, forKey: key)
         return image
     }
 
-    private static func drawDot(_ point: CGPoint, color: UIColor, radius: CGFloat) {
-        UIColor.white.setFill()
+    private static func cacheKey(
+        track: [CLLocationCoordinate2D],
+        size: CGSize,
+        layer: WellwayMapLayer
+    ) -> NSString {
+        var hasher = Hasher()
+        hasher.combine(layer.rawValue)
+        hasher.combine(Int(size.width.rounded()))
+        hasher.combine(Int(size.height.rounded()))
+        hasher.combine(track.count)
+        for point in track {
+            hasher.combine(Int64((point.latitude * 1_000_000).rounded()))
+            hasher.combine(Int64((point.longitude * 1_000_000).rounded()))
+        }
+        return "snapshot-\(hasher.finalize())" as NSString
+    }
+
+    private static func drawDot(_ point: CGPoint, color: UIColor, radius: CGFloat, ringColor: UIColor) {
+        ringColor.setFill()
         UIBezierPath(ovalIn: CGRect(x: point.x - radius - 1.6, y: point.y - radius - 1.6,
                                     width: (radius + 1.6) * 2, height: (radius + 1.6) * 2)).fill()
         color.setFill()

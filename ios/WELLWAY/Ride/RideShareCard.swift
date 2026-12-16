@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 骑行分享卡：1080×1350（4:5），深色底。
+/// 骑行分享卡：1080×1350（4:5），白底黑灰主题。
 /// 只放真实数据：没有轨迹时不画轨迹、不出里程和均速。
 struct RideShareCard: View {
     static let size = CGSize(width: 1080, height: 1350)
@@ -15,7 +15,7 @@ struct RideShareCard: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Theme.darkBackground
+            Theme.background
 
             VStack(alignment: .leading, spacing: 0) {
                 // 与开屏、关于页共用真实字标；系统字重排的 "WellWay" 笔画和品牌字形对不上。
@@ -23,7 +23,7 @@ struct RideShareCard: View {
                     .renderingMode(.template)
                     .resizable()
                     .scaledToFit()
-                    .foregroundStyle(Color.white.opacity(0.92))
+                    .foregroundStyle(Theme.textPrimary)
                     .frame(width: 150, height: 46)
                     .accessibilityLabel("WellWay")
 
@@ -31,7 +31,7 @@ struct RideShareCard: View {
 
                 Text(routeName)
                     .font(.system(size: 72, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -39,7 +39,7 @@ struct RideShareCard: View {
                     Text(dateText)
                         .font(.system(size: 28))
                         // 分享卡会被平台压到几百像素宽，0.55 的次级文字在缩略图里基本糊掉
-                        .foregroundStyle(Color.white.opacity(0.62))
+                        .foregroundStyle(Theme.textSecondary)
                         .padding(.top, 18)
                 }
 
@@ -48,7 +48,7 @@ struct RideShareCard: View {
                 if !endpoints.isEmpty {
                     Text(endpoints)
                         .font(.system(size: 22))
-                        .foregroundStyle(Color.white.opacity(0.55))
+                        .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                         .padding(.top, 10)
@@ -65,18 +65,18 @@ struct RideShareCard: View {
                             // 卡片会被平台压到几百像素宽：1pt / 20% 的分隔线在缩略图里直接消失，
                             // 四栏数值看起来像挤在一起。加粗到 2pt 并提亮一档。
                             Rectangle()
-                                .fill(Color.white.opacity(0.28))
+                                .fill(Theme.separator)
                                 .frame(width: 2, height: dividerHeight)
                         }
                         VStack(alignment: .leading, spacing: 10) {
                             Text(metric.value)
                                 .font(NumericType.display(metricValueSize))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Theme.textPrimary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.6)
                             Text(metric.label)
                                 .font(.system(size: metricLabelSize))
-                                .foregroundStyle(Color.white.opacity(0.62))
+                                .foregroundStyle(Theme.textSecondary)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.leading, index == 0 ? 0 : metricLead)
@@ -99,7 +99,11 @@ struct RideShareCard: View {
     private var trackPanel: some View {
         ZStack {
             RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
-                .fill(Theme.darkCard)
+                .fill(Theme.card)
+                .overlay {
+                    RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
+                        .stroke(Theme.cardStroke, lineWidth: 1)
+                }
 
             if hasTrack, unitPoints.count >= 2 {
                 TrackPreview(
@@ -107,12 +111,15 @@ struct RideShareCard: View {
                     trackRect: CGRect(x: 56, y: 56, width: 864, height: 288),
                     startDot: .zero,
                     endDot: .zero,
-                    dotSize: 20
+                    dotSize: 20,
+                    trackColor: Theme.ink,
+                    startColor: Theme.ink,
+                    endColor: Theme.textSecondary
                 )
             } else {
                 Text("本次骑行未记录轨迹")
                     .font(.system(size: 26))
-                    .foregroundStyle(Color.white.opacity(0.6))
+                    .foregroundStyle(Theme.textSecondary)
             }
         }
         // 无轨迹时不要留一块 400pt 的空框：卡面上最显眼的会是「未记录」这句否定，

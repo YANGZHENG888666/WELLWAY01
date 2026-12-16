@@ -62,14 +62,13 @@ enum RideETAModel {
     }
 
     /// 路线自带时长换算出的速度；低于 22 km/h 时视为徒步口径，
-    /// 不再等比例压缩，直接换成按难度给出的摩托车巡航速度。
+    /// 不再等比例压缩，直接换成中性摩托车巡航速度。
     static func routeCruiseSpeedMps(route: Route) -> Double {
-        let fallbackKmh = fallbackKmh(for: route)
         guard let minutes = route.durationMin, minutes > 0, route.distanceM > 0 else {
-            return fallbackKmh / 3.6
+            return fallbackCruiseKmh / 3.6
         }
         let impliedKmh = (Double(route.distanceM) / 1000) / (Double(minutes) / 60)
-        guard impliedKmh >= 22 else { return fallbackKmh / 3.6 }
+        guard impliedKmh >= 22 else { return fallbackCruiseKmh / 3.6 }
         return min(impliedKmh, maxKmh) / 3.6
     }
 
@@ -87,16 +86,7 @@ enum RideETAModel {
         return remainingMeters / mps
     }
 
-    private static func fallbackKmh(for route: Route) -> Double {
-        let difficulty = route.difficulty
-        if difficulty.contains("难") || difficulty.lowercased().contains("hard") {
-            return 26
-        }
-        if difficulty.contains("中") || difficulty.lowercased().contains("medium") {
-            return 29
-        }
-        return 32
-    }
+    private static let fallbackCruiseKmh: Double = 30
 }
 
 enum RideSplitBuilder {

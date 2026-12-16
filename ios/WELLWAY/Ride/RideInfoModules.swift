@@ -103,7 +103,8 @@ enum WeatherService {
             URLQueryItem(name: "past_days", value: "1"),
         ]
         // 超时 10s + 失败重试一次(移动网络下首次请求偶发超时)
-        let request = URLRequest(url: comps.url!, timeoutInterval: 10)
+        var request = URLRequest(url: comps.url!, timeoutInterval: 10)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
             let (data, _) = try await URLSession.shared.data(for: request)
             return try decode(data)
@@ -251,11 +252,12 @@ enum WeatherVisuals {
     }
 
     /// 夜间不再给晴/多云套太阳图标；只改变图标与色调，天气文案保持一致。
+    /// 图标统一使用 Phosphor Icons Bold 天气图标。
     static func style(for code: Int, isNight: Bool = false) -> Style {
         switch code {
         case 0, 1:
             return Style(
-                icon: isNight ? "moon.stars.fill" : "sun.max.fill",
+                icon: isNight ? "PhosphorWeatherMoon" : "PhosphorWeatherSun",
                 tint: isNight
                     ? Color(red: 0.55, green: 0.64, blue: 0.82)
                     : Color(red: 1.0, green: 0.78, blue: 0.25),
@@ -266,7 +268,7 @@ enum WeatherVisuals {
             )
         case 2:
             return Style(
-                icon: isNight ? "cloud.moon.fill" : "cloud.sun.fill",
+                icon: isNight ? "PhosphorWeatherCloudMoon" : "PhosphorWeatherCloudSun",
                 tint: isNight
                     ? Color(red: 0.55, green: 0.64, blue: 0.82)
                     : Color(red: 1.0, green: 0.78, blue: 0.25),
@@ -277,49 +279,49 @@ enum WeatherVisuals {
             )
         case 3:
             return Style(
-                icon: "cloud.fill",
+                icon: "PhosphorWeatherCloud",
                 tint: Color(red: 0.55, green: 0.58, blue: 0.64),
                 sky: [Color(red: 0.85, green: 0.87, blue: 0.9), Color(red: 0.58, green: 0.61, blue: 0.68)],
                 text: "阴"
             )
         case 45, 48:
             return Style(
-                icon: "cloud.fog.fill",
+                icon: "PhosphorWeatherCloudFog",
                 tint: Color(red: 0.5, green: 0.53, blue: 0.58),
                 sky: [Color(red: 0.79, green: 0.81, blue: 0.84), Color(red: 0.6, green: 0.63, blue: 0.66)],
                 text: "雾"
             )
         case 51, 53, 55, 56, 57:
             return Style(
-                icon: "cloud.drizzle.fill",
+                icon: "PhosphorWeatherCloudRain",
                 tint: Color(red: 0.3, green: 0.55, blue: 0.95),
                 sky: [Color(red: 0.72, green: 0.83, blue: 0.95), Color(red: 0.42, green: 0.6, blue: 0.84)],
                 text: "小雨"
             )
         case 61, 63, 65, 66, 67, 80, 81, 82:
             return Style(
-                icon: "cloud.rain.fill",
+                icon: "PhosphorWeatherCloudRain",
                 tint: Color(red: 0.25, green: 0.5, blue: 0.92),
                 sky: [Color(red: 0.58, green: 0.72, blue: 0.9), Color(red: 0.33, green: 0.5, blue: 0.78)],
                 text: "雨"
             )
         case 71, 73, 75, 77:
             return Style(
-                icon: "cloud.snow.fill",
+                icon: "PhosphorWeatherCloudSnow",
                 tint: Color(red: 0.35, green: 0.68, blue: 0.92),
                 sky: [Color(red: 0.87, green: 0.92, blue: 0.97), Color(red: 0.6, green: 0.77, blue: 0.92)],
                 text: "雪"
             )
         case 95, 96, 99:
             return Style(
-                icon: "cloud.bolt.rain.fill",
+                icon: "PhosphorWeatherCloudLightning",
                 tint: Color(red: 0.48, green: 0.38, blue: 0.86),
                 sky: [Color(red: 0.52, green: 0.52, blue: 0.68), Color(red: 0.28, green: 0.3, blue: 0.48)],
                 text: "雷雨"
             )
         default:
             return Style(
-                icon: "cloud.fill",
+                icon: "PhosphorWeatherCloud",
                 tint: Color(red: 0.55, green: 0.58, blue: 0.64),
                 sky: [Color(red: 0.85, green: 0.87, blue: 0.9), Color(red: 0.58, green: 0.61, blue: 0.68)],
                 text: "未知"
@@ -442,7 +444,15 @@ struct RideInfoPanel: View {
     private var destCoordinate: (lat: Double, lng: Double)? {
         checkpoints
             .sorted { $0.seq < $1.seq }
-            .compactMap { cp -> (Double, Double)? in
+            .compactMap { $0.wgsLatLng }
+            .last
+    }
+
+    /// 后台行程统计与距离、天气、路况查询保持一致，直接使用原始 WGS-84 坐标。
+    private var rawDestCoordinate: (lat: Double, lng: Double)? {
+        checkpoints
+            .sorted { $0.seq < $1.seq }
+            .compactMap { cp -> (lat: Double, lng: Double)? in
                 guard let lat = cp.lat, let lng = cp.lng else { return nil }
                 return (lat, lng)
             }
@@ -895,8 +905,11 @@ struct RideInfoPanel: View {
     private var shortSummaryRow: some View {
         HStack(spacing: 4) {
             if let style = summaryWeatherStyle {
-                Image(systemName: style.icon)
-                    .font(.system(size: 13))
+                Image(style.icon)
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 13, height: 13)
                     .foregroundStyle(style.tint)
             } else {
                 // 拿不到目的地天气时，行首只剩一个「--」：没有图标也没有标签，
@@ -984,8 +997,11 @@ struct RideInfoPanel: View {
                 .foregroundStyle(Theme.textSecondary)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 if let style = summaryWeatherStyle {
-                    Image(systemName: style.icon)
-                        .font(.system(size: 13))
+                    Image(style.icon)
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 13, height: 13)
                         .foregroundStyle(style.tint)
                 }
                 Text(summaryWeather.map { "\(Int($0.current.temperature2m.rounded()))°" } ?? "--")
@@ -1165,9 +1181,11 @@ struct RideInfoPanel: View {
                                 .foregroundStyle(Theme.textSecondary)
                         }
                         Spacer(minLength: 0)
-                        Image(systemName: style.icon)
-                            .font(.system(size: 38, weight: .regular))
-                            .symbolRenderingMode(.hierarchical)
+                        Image(style.icon)
+                            .renderingMode(.template)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 38, height: 38)
                             .foregroundStyle(style.tint)
                             .padding(.top, 8)
                             .accessibilityHidden(true)
@@ -1243,8 +1261,11 @@ struct RideInfoPanel: View {
                 .accessibilityLabel("正在获取天气")
             } else {
                 HStack(spacing: 10) {
-                    Image(systemName: "cloud")
-                        .font(.system(size: 20, weight: .light))
+                    Image("PhosphorWeatherCloud")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 20, height: 20)
                         .foregroundStyle(Theme.textTertiary)
                         .accessibilityHidden(true)
                     Text(heroFailureText)
@@ -1711,9 +1732,11 @@ struct RideInfoPanel: View {
 
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     // 天气图标放最前，和「温度 + 天气」形成一眼可读的一组
-                    Image(systemName: style.icon)
-                        .font(.system(size: 20, weight: .regular))
-                        .symbolRenderingMode(.hierarchical)
+                    Image(style.icon)
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 20, height: 20)
                         .foregroundStyle(style.tint)
                         .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
                     Text("\(Int(weather.current.temperature2m.rounded()))°")
@@ -2070,7 +2093,7 @@ struct RideInfoPanel: View {
             riderStatsFailed = true
             return
         }
-        guard let c = destCoordinate else {
+        guard let c = rawDestCoordinate else {
             riderCount = nil
             riderStatsLoaded = true
             return

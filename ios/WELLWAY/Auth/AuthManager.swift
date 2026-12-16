@@ -241,6 +241,11 @@ final class AuthManager {
                 .execute()
                 .value
             profile = loaded
+            if let identifier = loaded.avatarUrl,
+               let style = RiderAvatarStyle(presetIdentifier: identifier),
+               RiderProfileStore.shared.me.avatar != style {
+                RiderProfileStore.shared.me.avatar = style
+            }
         } catch {
             // 资料表尚未创建时静默忽略，下次再读
         }
@@ -320,43 +325,27 @@ final class AuthManager {
         }
     }
 
-    /// 上传头像(avatars 桶 → 更新 profiles.avatar_url),失败时 errorMessage 带原因
+    /// 保存用户选择的预设头像，稳定标识写入 profiles.avatar_url。
     @discardableResult
-    func updateAvatar(imageData: Data) async -> Bool {
+    func updatePresetAvatar(_ style: RiderAvatarStyle) async -> Bool {
         guard let uid = user?.id else { return false }
         errorMessage = nil
         do {
-            // Storage RLS 用 auth.uid()::text(小写) 比对目录名，UUID.uuidString 是大写，必须转小写
-            let path = "\(uid.uuidString.lowercased())/\(UUID().uuidString.lowercased()).jpg"
-            let previousPath = profile?.avatarUrl
-            try await client.storage.from("avatars").upload(
-                path,
-                data: imageData,
-                options: FileOptions(contentType: "image/jpeg")
-            )
-            do {
-                try await client
-                    .from("profiles")
-                    .update(["avatar_url": path])
-                    .eq("id", value: uid)
-                    .execute()
-            } catch {
-                // 资料写入失败时新对象尚未被引用，立即清掉，避免每次失败都留下孤立文件
-                _ = try? await client.storage.from("avatars").remove(paths: [path])
-                throw error
-            }
+            try await client
+                .from("profiles")
+                .update(["avatar_url": style.presetIdentifier])
+                .eq("id", value: uid)
+                .execute()
             if let current = profile {
                 profile = Profile(
                     id: current.id,
                     nickname: current.nickname,
-                    avatarUrl: path,
+                    avatarUrl: style.presetIdentifier,
                     emailBound: current.emailBound
                 )
             }
-            await refreshProfile()
-            if let previousPath, !previousPath.isEmpty, previousPath != path {
-                // 资料已指向新头像，旧头像不再被任何页面使用
-                _ = try? await client.storage.from("avatars").remove(paths: [previousPath])
+            if RiderProfileStore.shared.me.avatar != style {
+                RiderProfileStore.shared.me.avatar = style
             }
             return true
         } catch {
@@ -368,6 +357,9 @@ final class AuthManager {
     /// 读取当前头像图片(未设置或下载失败返回 nil)
     func loadAvatarImage() async -> UIImage? {
         guard let path = profile?.avatarUrl, !path.isEmpty else { return nil }
+        if let style = RiderAvatarStyle(presetIdentifier: path) {
+            return RiderPortraitRenderer.image(for: style, diameter: 512)
+        }
         do {
             let data = try await client.storage.from("avatars").download(path: path)
             return UIImage(data: data)

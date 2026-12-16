@@ -3,50 +3,16 @@ import MapKit
 import CoreLocation
 import UserNotifications
 
-/// 骑行页地图图层。和首页缩略图共用同一套语言：黑白、标准、卫星。
-private enum RidingMapLayer: String, CaseIterable, Identifiable {
-    case monochrome
-    case standard
-    case satellite
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .monochrome: return "黑白"
-        case .standard: return "标准"
-        case .satellite: return "卫星"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .monochrome: return "circle.lefthalf.filled"
-        case .standard: return "map"
-        case .satellite: return "globe.asia.australia.fill"
-        }
-    }
-
-    var mapStyle: MapStyle {
-        switch self {
-        case .monochrome:
-            return .standard(
-                elevation: .flat,
-                emphasis: .muted,
-                pointsOfInterest: .excludingAll,
-                showsTraffic: false
-            )
-        case .standard:
-            return .standard(
-                elevation: .flat,
-                emphasis: .automatic,
-                pointsOfInterest: .all,
-                showsTraffic: false
-            )
-        case .satellite:
-            return .imagery(elevation: .realistic)
-        }
-    }
+/// 用户在出发前确认「先记录再使用外部地图」后，待骑行页启动本地定位再执行的地图跳转。
+struct PendingExternalMapOpen: Equatable {
+    let kind: String
+    let toStart: Bool
+    let currentLat: Double?
+    let currentLng: Double?
+    let startLat: Double?
+    let startLng: Double?
+    let endLat: Double?
+    let endLng: Double?
 }
 
 /// 导航方式选择全局呈现状态：由 MainTabView 挂载覆盖层(盖住 Tab 栏),
@@ -73,6 +39,8 @@ final class NavChoiceCenter {
     /// 出发前置为 true：定位完成后先问「先去起点还是终点」，
     /// 而不是等用户点了某个地图 App 之后才提示。
     var askTargetOnOpen = false
+    /// 已确认先开始记录，等骑行页启动本地定位后再打开的外部地图。
+    var pendingExternalMap: PendingExternalMapOpen?
 
     /// 距路线起点的公里数(nil=缺起点坐标或定位)
     var distanceToStartKm: Double? {
@@ -125,12 +93,35 @@ final class NavChoiceCenter {
             toStart: toStart
         )
     }
+
+    /// 暂存待打开的外部地图，由骑行页在本地定位启动后消费。
+    func stageExternalMapAfterRecording(kind: String, toStart: Bool = false) {
+        pendingExternalMap = PendingExternalMapOpen(
+            kind: kind,
+            toStart: toStart,
+            currentLat: currentLat,
+            currentLng: currentLng,
+            startLat: startLat,
+            startLng: startLng,
+            endLat: endLat,
+            endLng: endLng
+        )
+    }
+
+    func takePendingExternalMap() -> PendingExternalMapOpen? {
+        defer { pendingExternalMap = nil }
+        return pendingExternalMap
+    }
+
+    func clearPendingExternalMap() {
+        pendingExternalMap = nil
+    }
 }
 
 /// 导航方式选择(Figma「导航方式选择」)
 struct NavChoiceSheet: View {
-    /// 面板阶段：选导航方式 / 不在起点附近的确认 / 定位失败
-    enum Stage { case choice, chooseTarget, confirmStart, locationError }
+    /// 面板阶段：选导航方式 / 不在起点附近的确认 / 外部导航开始记录确认 / 定位失败
+    enum Stage { case choice, chooseTarget, confirmStart, recordExternal, locationError }
 
     /// 用户明确选择的接驳目标：先去路线起点，还是直接去终点
     enum Target: Equatable { case start, end }
@@ -158,6 +149,9 @@ struct NavChoiceSheet: View {
     var onWellwayChoice: ((RideConnectorTarget?) -> Void)? = nil
     /// 任何一条路径打开第三方地图后回调，供骑行页同步「外部地图」状态
     var onExternalKindSelected: ((String) -> Void)? = nil
+    /// 出发前选择第三方地图时，是否先确认「开始记录本次骑行」；
+    /// 已在骑行中打开导航面板时不会再重复询问。
+    var confirmBeforeRecording = true
     let onWellway: (RideConnectorTarget?) -> Void
 
     @State private var stage: Stage = .choice
@@ -231,6 +225,7 @@ struct NavChoiceSheet: View {
                 case .choice: choiceContent
                 case .chooseTarget: chooseTargetContent
                 case .confirmStart: confirmStartContent
+                case .recordExternal: recordExternalContent
                 case .locationError: locationErrorContent
                 }
             }
@@ -315,8 +310,8 @@ struct NavChoiceSheet: View {
 
             if let chosenTarget {
                 HStack(spacing: 6) {
-                    Image(systemName: "arrow.triangle.turn.up.right.diamond.fill")
-                        .font(.system(size: 11, weight: .semibold))
+                    WellwayNavArrow()
+                        .frame(width: 13, height: 12)
                     Text(chosenTarget == .start ? "前往路线起点" : "前往路线终点")
                         .font(.system(size: 12, weight: .semibold))
                     Spacer(minLength: 0)
@@ -534,12 +529,17 @@ struct NavChoiceSheet: View {
             if !atRouteEnd {
                 Button {
                     guard let kind = pendingExternalKind else { return }
+                    if confirmBeforeRecording {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                            stage = .recordExternal
+                        }
+                        return
+                    }
                     pendingExternalKind = nil
                     center?.lastExternalKind = kind
+                    center?.awaitingArrivalAtStart = false
                     dismissPanel()
                     onExternalKindSelected?(kind)
-                    // 用户尚未到达路线起点：只做第三方导航，
-                    // 不把前往起点的路程计入本次路线骑行记录。
                     center?.openExternalMap(kind: kind, toStart: false)
                 } label: {
                     destinationChoiceLabel(
@@ -575,9 +575,141 @@ struct NavChoiceSheet: View {
         .padding(.bottom, 12)
     }
 
+    // MARK: - 外部导航开始记录确认
+
+    /// 用户选择第三方地图时，明确区分「边记录边导航」和「只导航」，
+    /// 避免直接跳走后整段骑行没有轨迹、里程与途中相遇。
+    private var recordExternalContent: some View {
+        let app = pendingExternalApp
+        return VStack(alignment: .leading, spacing: 0) {
+            Text("开始记录本次骑行？")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(Theme.textPrimary)
+                .padding(.top, 18)
+
+            Text("将打开\(app.title)。WellWay 会在后台继续记录轨迹、里程和途中相遇。")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.textSecondary)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+
+            HStack(spacing: 12) {
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                    .fill(Theme.primary)
+                    .frame(width: 42, height: 42)
+                    .overlay {
+                        WellwayNavArrow()
+                            .frame(width: 20, height: 20)
+                            .foregroundStyle(.white)
+                    }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(route.name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    Text("当前位置 → \(routeEndName)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Text(estimatedTripDistanceText)
+                    .font(NumericType.display(13))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 72)
+            .background(Theme.lightField)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
+            .padding(.top, 18)
+
+            HStack(spacing: 7) {
+                Image(systemName: "lock")
+                    .font(.system(size: 12, weight: .semibold))
+                    .accessibilityHidden(true)
+                Text("位置仅用于本次骑行记录，不会自动公开")
+                    .font(.system(size: 12))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Theme.textTertiary)
+            .padding(.top, 12)
+
+            Button {
+                Haptics.tap()
+                startExternalRecording()
+            } label: {
+                HStack(spacing: 8) {
+                    MapAppIcon(kind: app, size: 22)
+                    Text("开始记录并打开\(app.title)")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .background(Theme.primary)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+            }
+            .buttonStyle(SolidPressStyle())
+            .padding(.top, 16)
+
+            Button {
+                navigateOnlyExternal()
+            } label: {
+                Text("仅导航，不记录")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(Theme.lightField)
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+            }
+            .buttonStyle(SolidPressStyle())
+            .padding(.top, 10)
+
+            Button {
+                pendingExternalKind = nil
+                dismissPanel()
+            } label: {
+                Text("取消")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+            }
+            .buttonStyle(RowPressStyle())
+            .padding(.top, 4)
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 12)
+    }
+
     private var confirmTitle: String {
         if atRouteEnd { return "你已在路线终点附近" }
         return isFarFromStart ? "路线距离较远" : "你不在路线起点附近"
+    }
+
+    private var pendingExternalApp: MapAppKind {
+        pendingExternalKind.flatMap(MapAppKind.init(rawValue:)) ?? .amap
+    }
+
+    private var routeEndName: String {
+        let name = route.endName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? "路线终点" : name
+    }
+
+    /// 当前到起点若有一段接驳，和路线全程相加作为本次预计骑行距离。
+    private var estimatedTripDistanceText: String {
+        let routeKm = Double(route.distanceM) / 1000
+        let connectorKm = (distanceToStartKm ?? 0) > 0.5 ? (distanceToStartKm ?? 0) : 0
+        let totalKm = routeKm + connectorKm
+        if totalKm >= 1 {
+            return String(format: "约 %.1f km", totalKm)
+        }
+        return "约 \(Int((totalKm * 1000).rounded())) m"
     }
 
     /// 明确写出「到起点」和「到终点」各有多远，用户才知道该选哪一个；
@@ -721,6 +853,30 @@ struct NavChoiceSheet: View {
         (onWellwayChoice ?? onWellway)(target)
     }
 
+    /// 确认记录后先启动 WellWay 骑行会话，再打开第三方地图导航到终点。
+    private func startExternalRecording() {
+        guard let kind = pendingExternalKind else { return }
+        pendingExternalKind = nil
+        center?.lastExternalKind = kind
+        center?.awaitingArrivalAtStart = false
+        onExternalKindSelected?(kind)
+        // 真正的地图跳转交给 RidingView：等 RideService 启动本地定位后再打开，
+        // 避免外部地图先起来、定位还没开始导致最初路段漏记。
+        center?.stageExternalMapAfterRecording(kind: kind, toStart: false)
+        chooseWellway(nil)
+    }
+
+    /// 只借用第三方地图前往终点，不创建本次骑行记录。
+    private func navigateOnlyExternal() {
+        guard let kind = pendingExternalKind else { return }
+        pendingExternalKind = nil
+        center?.lastExternalKind = kind
+        center?.awaitingArrivalAtStart = false
+        dismissPanel()
+        onExternalKindSelected?(kind)
+        center?.openExternalMap(kind: kind, toStart: false)
+    }
+
     private var wellwaySubtitle: String {
         switch chosenTarget {
         case .start:
@@ -741,16 +897,22 @@ struct NavChoiceSheet: View {
         // 出发前已明确选择接驳目标：只做第三方导航，不把接驳路程计入本次路线记录。
         // 此分支不依赖 App 是否拿到定位，地图 App 可以使用自己的定位能力。
         if let chosenTarget {
-            dismissPanel()
-            center?.lastExternalKind = kind
-            onExternalKindSelected?(kind)
             switch chosenTarget {
             case .start:
+                dismissPanel()
+                center?.lastExternalKind = kind
+                onExternalKindSelected?(kind)
                 center?.awaitingArrivalAtStart = true
                 center?.openExternalMap(kind: kind, toStart: true)
             case .end:
-                center?.awaitingArrivalAtStart = false
-                center?.openExternalMap(kind: kind, toStart: false)
+                pendingExternalKind = kind
+                if confirmBeforeRecording {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                        stage = .recordExternal
+                    }
+                } else {
+                    navigateOnlyExternal()
+                }
             }
             return
         }
@@ -768,11 +930,18 @@ struct NavChoiceSheet: View {
             return
         }
         if atRouteStart {
-            dismissPanel()
-            onExternalKindSelected?(kind)
-            center?.openExternalMap(kind: kind)
-            // 使用外部地图导航时同步开启 App 内计时/轨迹记录
-            onWellway(nil)
+            if confirmBeforeRecording {
+                pendingExternalKind = kind
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                    stage = .recordExternal
+                }
+            } else {
+                dismissPanel()
+                center?.lastExternalKind = kind
+                center?.awaitingArrivalAtStart = false
+                onExternalKindSelected?(kind)
+                center?.openExternalMap(kind: kind)
+            }
         } else {
             pendingExternalKind = kind
             withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { stage = .confirmStart }
@@ -909,6 +1078,8 @@ final class ActiveRideCenter {
         let resumeSession: ActiveRideSession?
         /// 本次记录是否要先在应用内导航到路线起点/终点。
         let connectorTarget: RideConnectorTarget?
+        /// 用户确认先记录后使用的第三方地图；本地定位启动后由骑行页打开。
+        let externalMap: PendingExternalMapOpen?
     }
 
     var isPresented = false
@@ -926,7 +1097,8 @@ final class ActiveRideCenter {
         vehicleName: String?,
         vehicleImageUrl: String? = nil,
         resumeSession: ActiveRideSession? = nil,
-        connectorTarget: RideConnectorTarget? = nil
+        connectorTarget: RideConnectorTarget? = nil,
+        externalMap: PendingExternalMapOpen? = nil
     ) {
         // 已有骑行时不要覆盖：从任意入口再次点「开始骑行」只回到当前 HUD。
         if request != nil, ride != nil {
@@ -940,7 +1112,8 @@ final class ActiveRideCenter {
             vehicleName: vehicleName,
             vehicleImageUrl: vehicleImageUrl,
             resumeSession: resumeSession,
-            connectorTarget: connectorTarget
+            connectorTarget: connectorTarget,
+            externalMap: externalMap
         )
         isMinimized = false
         isPresented = true
@@ -990,6 +1163,8 @@ struct RidingView: View {
     var center: ActiveRideCenter? = nil
     /// 用户选择在 WellWay 内先骑到路线起点/终点时，地图上要画出这段接驳路线。
     var connectorTarget: RideConnectorTarget? = nil
+    /// 出发前确认「先记录再打开外部地图」时，等本地定位启动后再执行跳转。
+    var pendingExternalMap: PendingExternalMapOpen? = nil
 
     @State private var ride: RideService?
     @State private var showEndConfirm = false
@@ -1006,16 +1181,18 @@ struct RidingView: View {
     @State private var connectorLoading = false
     @State private var connectorFailed = false
     @State private var connectorArrived = false
+    /// 打卡点之间按真实道路计算出的规划线；计算完成前先用打卡点折线占位。
+    @State private var plannedRouteCoords: [CLLocationCoordinate2D] = []
     /// 总结页关闭后退出骑行：等全屏封面真正 dismiss 完再调用外层 dismiss，
     /// 避免两层 fullScreenCover 同时收起时外层请求被系统忽略。
     @State private var exitAfterSummaryDismiss = false
     /// 地图视野：默认自动，加载路线坐标后缩放到覆盖全程
     @State private var camera: MapCameraPosition = .automatic
-    /// 骑行页地图图层与首页共用同一种交互，但各自记住上次选择。
-    @AppStorage("ridingMapLayer") private var ridingMapLayerRawValue = RidingMapLayer.standard.rawValue
+    /// 全 App 共用同一套地图图层偏好，默认标准地图。
+    @AppStorage(WellwayMapLayer.storageKey) private var ridingMapLayerRawValue = WellwayMapLayer.standard.rawValue
 
-    private var ridingMapLayer: RidingMapLayer {
-        RidingMapLayer(rawValue: ridingMapLayerRawValue) ?? .standard
+    private var ridingMapLayer: WellwayMapLayer {
+        WellwayMapLayer(rawValue: ridingMapLayerRawValue) ?? .standard
     }
 
     private var isGlobalRide: Bool { center != nil }
@@ -1076,10 +1253,25 @@ struct RidingView: View {
     private var routeCoords: [CLLocationCoordinate2D] {
         checkpoints
             .sorted { $0.seq < $1.seq }
-            .compactMap { cp in
+            .compactMap { $0.wgsCoordinate }
+    }
+
+    private var routeMapCoords: [CLLocationCoordinate2D] {
+        GeoCoordinate.mapCoordinates(forWGS84: routeCoords)
+    }
+
+    private var displayRouteCoords: [CLLocationCoordinate2D] {
+        plannedRouteCoords.count >= 2 ? plannedRouteCoords : routeMapCoords
+    }
+
+    private var rawDestinationCoordinate: (lat: Double, lng: Double)? {
+        checkpoints
+            .sorted { $0.seq < $1.seq }
+            .compactMap { cp -> (lat: Double, lng: Double)? in
                 guard let lat = cp.lat, let lng = cp.lng else { return nil }
-                return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                return (lat, lng)
             }
+            .last
     }
 
     /// 接驳终点：先去路线起点，或直接去路线终点。
@@ -1177,6 +1369,9 @@ struct RidingView: View {
                 ride = existing
             }
         }
+        .task(id: routeCoordinateKey(routeCoords)) {
+            await loadPlannedRouteIfNeeded()
+        }
         .task {
             guard !demo, ride == nil else { return }
             if let existing = center?.ride {
@@ -1196,6 +1391,10 @@ struct RidingView: View {
             )
             ride = service
             center?.ride = service
+            service.startLocalIfNeeded()
+            if let pendingExternalMap {
+                openPendingExternalMap(pendingExternalMap)
+            }
             await service.start()
             if isFreeRide {
                 // 自由骑行跟着当前位置走：用户骑到哪，地图跟到哪。
@@ -1477,12 +1676,12 @@ struct RidingView: View {
     }
 
     private func ridingMapCanvas() -> some View {
-        Map(position: $camera) {
-            if routeCoords.count >= 2 {
+        return Map(position: $camera) {
+            if displayRouteCoords.count >= 2 {
                 // 深色描边把整条路线从底图里提出来；白色是还没骑到的部分。
-                MapPolyline(coordinates: routeCoords)
+                MapPolyline(coordinates: displayRouteCoords)
                     .stroke(.black.opacity(0.42), style: StrokeStyle(lineWidth: 11, lineCap: .round, lineJoin: .round))
-                MapPolyline(coordinates: routeCoords)
+                MapPolyline(coordinates: displayRouteCoords)
                     .stroke(.white.opacity(0.42), style: StrokeStyle(lineWidth: 4.6, lineCap: .round, lineJoin: .round))
             }
 
@@ -1507,7 +1706,7 @@ struct RidingView: View {
                             style: StrokeStyle(lineWidth: 5.2, lineCap: .round, lineJoin: .round))
             }
 
-            if let start = routeCoords.first {
+            if let start = displayRouteCoords.first {
                 Annotation("", coordinate: start) {
                     ZStack {
                         Circle().fill(.white).frame(width: 18, height: 18)
@@ -1517,7 +1716,7 @@ struct RidingView: View {
                 }
             }
 
-            if let end = routeCoords.last {
+            if let end = displayRouteCoords.last {
                 Annotation("", coordinate: end) {
                     ZStack {
                         Circle().fill(.white).frame(width: 26, height: 26)
@@ -1530,7 +1729,7 @@ struct RidingView: View {
             }
 
             if let here = liveCoordinate {
-                Annotation("", coordinate: here) {
+                Annotation("", coordinate: GeoCoordinate.wgs84ToGCJ02(here)) {
                     WellwayLocationPuck(
                         mode: .navigation,
                         heading: ride?.currentBearing ?? 0,
@@ -1541,10 +1740,9 @@ struct RidingView: View {
             }
         }
         .mapStyle(ridingMapLayer.mapStyle)
-        .saturation(ridingMapLayer == .monochrome ? 0 : 1)
+        .environment(\.colorScheme, ridingMapLayer.colorScheme)
         .id(ridingMapLayer)
         .mapControlVisibility(.hidden)
-        .environment(\.colorScheme, .dark)
         .overlay(alignment: .top) {
             LinearGradient(
                 colors: [.black.opacity(0.72), .black.opacity(0.28), .clear],
@@ -1553,10 +1751,6 @@ struct RidingView: View {
             )
             .frame(height: 156)
             .allowsHitTesting(false)
-        }
-        .overlay {
-            Color.black.opacity(0.10)
-                .allowsHitTesting(false)
         }
     }
 
@@ -1585,7 +1779,7 @@ struct RidingView: View {
             Spacer()
 
             Menu {
-                ForEach(RidingMapLayer.allCases) { layer in
+                ForEach(WellwayMapLayer.allCases) { layer in
                     Button {
                         guard layer != ridingMapLayer else { return }
                         Haptics.selection()
@@ -1612,7 +1806,7 @@ struct RidingView: View {
             }
             .accessibilityLabel("地图图层")
             .accessibilityValue(ridingMapLayer.title)
-            .accessibilityHint("切换黑白、标准或卫星地图")
+            .accessibilityHint("切换浅色、深色、标准或卫星地图")
         }
         .padding(.horizontal, 16)
     }
@@ -1624,8 +1818,13 @@ struct RidingView: View {
                     .controlSize(.mini)
                     .tint(.white)
             } else {
-                Image(systemName: connectorFailed ? "exclamationmark.triangle.fill" : "arrow.triangle.turn.up.right.diamond.fill")
-                    .font(.system(size: 11, weight: .semibold))
+                if connectorFailed {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                } else {
+                    WellwayNavArrow()
+                        .frame(width: 12, height: 11)
+                }
             }
             Text(connectorStatusText)
                 .font(.system(size: 12, weight: .semibold))
@@ -2016,20 +2215,23 @@ struct RidingView: View {
     /// 已骑段优先用真实轨迹；还没开始记录时取规划线前 1/3 做预览。
     private var riddenPreviewCoords: [CLLocationCoordinate2D] {
         if !demo, let ride, ride.track.count >= 2 {
-            return ride.track
+            return GeoCoordinate.mapCoordinates(forWGS84: ride.track)
         }
         guard !demo else {
-            guard routeCoords.count >= 2 else { return [] }
-            let end = max(2, routeCoords.count / 3)
-            return Array(routeCoords.prefix(end))
+            guard displayRouteCoords.count >= 2 else { return [] }
+            let end = max(2, displayRouteCoords.count / 3)
+            return Array(displayRouteCoords.prefix(end))
         }
         return []
     }
 
     private func mapArea(compact: Bool) -> some View {
-        Map(position: $camera) {
+        let trackColor: Color = ridingMapLayer.usesLightBasemap ? Color.black.opacity(0.78) : .white
+        let plannedRouteColor: Color = ridingMapLayer.usesLightBasemap ? Color.black.opacity(0.45) : Color.white.opacity(0.55)
+
+        return Map(position: $camera) {
             if let ride, let lat = ride.lastLat, let lng = ride.lastLng {
-                Annotation("", coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng)) {
+                Annotation("", coordinate: GeoCoordinate.wgs84ToGCJ02(CLLocationCoordinate2D(latitude: lat, longitude: lng))) {
                     // 深色底图上用导航态定位点，白盘保证可读性。
                     WellwayLocationPuck(
                         mode: .navigation,
@@ -2039,24 +2241,24 @@ struct RidingView: View {
                 }
             }
             if let ride, ride.track.count >= 2 {
-                // 实际轨迹用纯白实线，和骑行记录详情同一套；
-                // 规划路线是白色虚线且压到 55% 不透明度，实线/虚线一眼可分。
-                MapPolyline(coordinates: ride.track)
-                    .stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                // 实际轨迹用实线，和骑行记录详情同一套；
+                // 规划路线用低透明度虚线，实线/虚线一眼可分。
+                MapPolyline(coordinates: GeoCoordinate.mapCoordinates(forWGS84: ride.track))
+                    .stroke(trackColor, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
             }
             // 规划路线(打卡点连线，虚线白):即使 GPS 轨迹还没画出来也能看到整条路线
-            if routeCoords.count >= 2 {
-                MapPolyline(coordinates: routeCoords)
+            if displayRouteCoords.count >= 2 {
+                MapPolyline(coordinates: displayRouteCoords)
                     .stroke(
-                        Color.white.opacity(0.55),
+                        plannedRouteColor,
                         style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round, dash: [8, 6])
                     )
             }
             ForEach(checkpoints) { cp in
-                if let lat = cp.lat, let lng = cp.lng {
+                if let coordinate = cp.mapCoordinate {
                     // 名称放到图钉上方：MapKit 默认把标题压在坐标下方，
                     // 点位靠近地图下沿时会和「高德地图」标注叠在一起。
-                    Annotation("", coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng), anchor: .bottom) {
+                    Annotation("", coordinate: coordinate, anchor: .bottom) {
                         VStack(spacing: 3) {
                             Text(cp.name)
                                 .font(.system(size: 11, weight: .semibold))
@@ -2086,17 +2288,18 @@ struct RidingView: View {
                 }
             }
         }
-        .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
-        .environment(\.colorScheme, .dark)
+        .mapStyle(ridingMapLayer.mapStyle)
+        .environment(\.colorScheme, ridingMapLayer.colorScheme)
+        .id(ridingMapLayer)
         .frame(maxWidth: .infinity)
         // 到达态要在同一块剩余空间里同时放下状态、三项指标、打卡回看和固定
         // 行动区；SE 上如果仍按骑行态的地图高度排，第三条打卡会被页脚切掉。
         // 停好车之后地图只用于确认终点，缩短不会丢信息。
         .frame(height: compact ? (hasArrived ? 168 : 190) : 280)
         // MapKit 把 "Legal / 高德地图" 画在底边 0pt 处，14pt 圆角会把标注下沿切掉；
-        // 留 6pt 安全区后标注完整可见，深色底和地图边缘几乎无缝。
+        // 留 6pt 安全区后标注完整可见，背景色与底图边缘保持一致。
         .padding(.bottom, 6)
-        .background(Theme.darkBackground)
+        .background(ridingMapLayer.usesLightBasemap ? Color.white : Theme.darkBackground)
         .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
@@ -2453,7 +2656,7 @@ struct RidingView: View {
             return max(0, routeMeters - riddenMeters)
         }
         let here = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-        let points = routeCoords
+        let points = GeoCoordinate.wgs84Coordinates(forMap: displayRouteCoords)
 
         if connectorTarget == .start,
            !connectorFinished,
@@ -2757,12 +2960,12 @@ struct RidingView: View {
     /// 出发时上报行程计划(POST /api/trip/plan):仅用于匿名统计，失败静默
     @MainActor
     private func reportTripPlan() async {
-        guard TripSession.shared.tripId == nil, let dest = routeCoords.last else { return }
+        guard TripSession.shared.tripId == nil, let dest = rawDestinationCoordinate else { return }
         let here = await OneShotLocationFetcher().fetchLocation()
         let tripId = await TripService.createPlan(
             auth.client,
-            destLat: dest.latitude,
-            destLon: dest.longitude,
+            destLat: dest.lat,
+            destLon: dest.lng,
             destName: route.name,
             startLat: here?.coordinate.latitude,
             startLon: here?.coordinate.longitude
@@ -2790,9 +2993,9 @@ struct RidingView: View {
 
     /// 地图视野缩放到覆盖整条路线(含终点打卡点)
     private func fitCameraToRoute() {
-        var coords = routeCoords
+        var coords = displayRouteCoords
         if let ride, let lat = ride.lastLat, let lng = ride.lastLng {
-            coords.append(CLLocationCoordinate2D(latitude: lat, longitude: lng))
+            coords.append(GeoCoordinate.wgs84ToGCJ02(CLLocationCoordinate2D(latitude: lat, longitude: lng)))
         }
         guard !coords.isEmpty else { return }
         let lats = coords.map(\.latitude)
@@ -2808,6 +3011,26 @@ struct RidingView: View {
             longitudeDelta: max(0.02, (maxLng - minLng) * 1.8)
         )
         camera = .region(MKCoordinateRegion(center: center, span: span))
+    }
+
+    @MainActor
+    private func loadPlannedRouteIfNeeded() async {
+        guard !isFreeRide else {
+            plannedRouteCoords = []
+            return
+        }
+        let points = routeCoords
+        guard points.count >= 2 else {
+            plannedRouteCoords = []
+            return
+        }
+        if let cached = RoadRouteService.cachedRoute(through: points) {
+            plannedRouteCoords = cached
+            return
+        }
+        let road = await RoadRouteService.route(through: points)
+        guard !Task.isCancelled else { return }
+        plannedRouteCoords = road
     }
 
     /// 用户选择「先去路线起点/终点」后，规划当前位置到接驳点的驾驶路线。
@@ -2841,8 +3064,8 @@ struct RidingView: View {
         }
 
         let request = MKDirections.Request()
-        request.source = MKMapItem(placemark: MKPlacemark(coordinate: origin))
-        request.destination = MKMapItem(placemark: MKPlacemark(coordinate: destination))
+        request.source = MKMapItem(placemark: MKPlacemark(coordinate: GeoCoordinate.wgs84ToGCJ02(origin)))
+        request.destination = MKMapItem(placemark: MKPlacemark(coordinate: GeoCoordinate.wgs84ToGCJ02(destination)))
         request.transportType = .automobile
 
         do {
@@ -2871,8 +3094,8 @@ struct RidingView: View {
 
     private func fitCameraToConnector(origin: CLLocationCoordinate2D, destination: CLLocationCoordinate2D) {
         var coords = connectorCoords
-        coords.append(origin)
-        coords.append(destination)
+        coords.append(GeoCoordinate.wgs84ToGCJ02(origin))
+        coords.append(GeoCoordinate.wgs84ToGCJ02(destination))
         guard !coords.isEmpty else { return }
         let lats = coords.map(\.latitude)
         let lngs = coords.map(\.longitude)
@@ -2887,6 +3110,42 @@ struct RidingView: View {
             longitudeDelta: max(0.006, (maxLng - minLng) * 1.45)
         )
         camera = .region(MKCoordinateRegion(center: center, span: span))
+    }
+
+    /// 打开确认后延后的外部地图。优先使用骑行页刚收到的定位，退回选择面板缓存的位置。
+    private func openPendingExternalMap(_ pending: PendingExternalMapOpen) {
+        let sorted = checkpoints.sorted { $0.seq < $1.seq }
+        let current: CLLocationCoordinate2D? = {
+            if let lat = ride?.lastLat, let lng = ride?.lastLng {
+                return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+            }
+            if let lat = pending.currentLat, let lng = pending.currentLng {
+                return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+            }
+            return nil
+        }()
+        let start: CLLocationCoordinate2D? = {
+            if let lat = pending.startLat, let lng = pending.startLng {
+                return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+            }
+            guard let coord = sorted.first?.wgsLatLng else { return nil }
+            return CLLocationCoordinate2D(latitude: coord.lat, longitude: coord.lng)
+        }()
+        let end: CLLocationCoordinate2D? = {
+            if let lat = pending.endLat, let lng = pending.endLng {
+                return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+            }
+            guard let coord = sorted.last?.wgsLatLng else { return nil }
+            return CLLocationCoordinate2D(latitude: coord.lat, longitude: coord.lng)
+        }()
+        MapNavigator.open(
+            kind: pending.kind,
+            route: route,
+            current: current,
+            start: start,
+            end: end,
+            toStart: pending.toStart
+        )
     }
 
     private func finishRide() async {
@@ -2922,13 +3181,14 @@ struct MapSwitchView: View {
 
     @State private var stateB = false
     @State private var camera: MapCameraPosition = .automatic
+    @State private var plannedRouteCoords: [CLLocationCoordinate2D] = []
     @State private var showExternalChoice = false
     @State private var externalKind: String?
     @State private var mapLauncher = NavChoiceCenter()
-    @AppStorage("ridingMapLayer") private var mapLayerRawValue = RidingMapLayer.standard.rawValue
+    @AppStorage(WellwayMapLayer.storageKey) private var mapLayerRawValue = WellwayMapLayer.standard.rawValue
 
-    private var mapLayer: RidingMapLayer {
-        RidingMapLayer(rawValue: mapLayerRawValue) ?? .standard
+    private var mapLayer: WellwayMapLayer {
+        WellwayMapLayer(rawValue: mapLayerRawValue) ?? .standard
     }
 
     /// 自由骑行没有终点：不显示剩余里程，也不提供外部导航（没有目的地可导）。
@@ -2938,17 +3198,25 @@ struct MapSwitchView: View {
     private var routeCoords: [CLLocationCoordinate2D] {
         checkpoints
             .sorted { $0.seq < $1.seq }
-            .compactMap { cp in
-                guard let lat = cp.lat, let lng = cp.lng else { return nil }
-                return CLLocationCoordinate2D(latitude: lat, longitude: lng)
-            }
+            .compactMap { $0.wgsCoordinate }
+    }
+
+    private var routeMapCoords: [CLLocationCoordinate2D] {
+        GeoCoordinate.mapCoordinates(forWGS84: routeCoords)
+    }
+
+    private var displayRouteCoords: [CLLocationCoordinate2D] {
+        plannedRouteCoords.count >= 2 ? plannedRouteCoords : routeMapCoords
     }
 
     var body: some View {
+        let trackColor: Color = mapLayer.usesLightBasemap ? Color.black.opacity(0.78) : .white
+        let plannedRouteColor: Color = mapLayer.usesLightBasemap ? Color.black.opacity(0.45) : Color.white.opacity(0.55)
+
         ZStack {
             Map(position: $camera) {
                 if let ride, let lat = ride.lastLat, let lng = ride.lastLng {
-                    Annotation("", coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng)) {
+                    Annotation("", coordinate: GeoCoordinate.wgs84ToGCJ02(CLLocationCoordinate2D(latitude: lat, longitude: lng))) {
                         Circle()
                             .fill(Theme.success)
                             .frame(width: 14, height: 14)
@@ -2956,21 +3224,21 @@ struct MapSwitchView: View {
                     }
                 }
                 if let ride, ride.track.count >= 2 {
-                    MapPolyline(coordinates: ride.track)
-                        .stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                    MapPolyline(coordinates: GeoCoordinate.mapCoordinates(forWGS84: ride.track))
+                        .stroke(trackColor, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
                 }
-                if routeCoords.count >= 2 {
-                    MapPolyline(coordinates: routeCoords)
+                if displayRouteCoords.count >= 2 {
+                    MapPolyline(coordinates: displayRouteCoords)
                         .stroke(
-                            Color.white.opacity(0.55),
+                            plannedRouteColor,
                             style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round, dash: [8, 6])
                         )
                 }
                 ForEach(checkpoints) { cp in
-                    if let lat = cp.lat, let lng = cp.lng {
+                    if let coordinate = cp.mapCoordinate {
                         // 名称放到图钉上方：MapKit 默认把标题压在坐标下方，
                         // 点位靠近地图下沿时会和「高德地图」标注叠在一起。
-                        Annotation("", coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng), anchor: .bottom) {
+                        Annotation("", coordinate: coordinate, anchor: .bottom) {
                             VStack(spacing: 3) {
                                 Text(cp.name)
                                     .font(.system(size: 11, weight: .semibold))
@@ -3001,9 +3269,8 @@ struct MapSwitchView: View {
                 }
             }
             .mapStyle(mapLayer.mapStyle)
-            .saturation(mapLayer == .monochrome ? 0 : 1)
+            .environment(\.colorScheme, mapLayer.colorScheme)
             .id(mapLayer)
-            .environment(\.colorScheme, .dark)
             .ignoresSafeArea()
 
             VStack(spacing: 0) {
@@ -3049,7 +3316,7 @@ struct MapSwitchView: View {
                     Spacer()
 
                     Menu {
-                        ForEach(RidingMapLayer.allCases) { layer in
+                        ForEach(WellwayMapLayer.allCases) { layer in
                             Button {
                                 guard layer != mapLayer else { return }
                                 Haptics.selection()
@@ -3078,6 +3345,7 @@ struct MapSwitchView: View {
                     }
                     .accessibilityLabel("地图图层")
                     .accessibilityValue(mapLayer.title)
+                    .accessibilityHint("切换浅色、深色、标准或卫星地图")
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -3093,7 +3361,7 @@ struct MapSwitchView: View {
                                 .lineLimit(1)
                             Text(isFreeRide
                                  ? "不设终点，实时记录轨迹与里程"
-                                 : "爬升 \(route.elevationM) m  难度 \(route.difficulty)")
+                                 : "爬升 \(route.elevationM) m")
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundColor(.white.opacity(0.58))
                                 .lineLimit(1)
@@ -3176,6 +3444,7 @@ struct MapSwitchView: View {
                         externalKind = kind
                         stateB = true
                     },
+                    confirmBeforeRecording: false,
                     onWellway: { _ in }
                 )
             }
@@ -3186,6 +3455,9 @@ struct MapSwitchView: View {
             try? await Task.sleep(for: .milliseconds(600))
             prepareMapLauncher()
             showExternalChoice = true
+        }
+        .task(id: routeCoordinateKey(routeCoords)) {
+            await loadPlannedRouteIfNeeded()
         }
         .pageMark(stateB ? 62 : 61)
     }
@@ -3225,18 +3497,18 @@ struct MapSwitchView: View {
     private func prepareMapLauncher() {
         let sorted = checkpoints.sorted { $0.seq < $1.seq }
         mapLauncher.route = route
-        mapLauncher.startLat = sorted.first?.lat
-        mapLauncher.startLng = sorted.first?.lng
-        mapLauncher.endLat = sorted.last?.lat
-        mapLauncher.endLng = sorted.last?.lng
+        mapLauncher.startLat = sorted.first?.wgsLatLng?.lat
+        mapLauncher.startLng = sorted.first?.wgsLatLng?.lng
+        mapLauncher.endLat = sorted.last?.wgsLatLng?.lat
+        mapLauncher.endLng = sorted.last?.wgsLatLng?.lng
         mapLauncher.currentLat = ride?.lastLat
         mapLauncher.currentLng = ride?.lastLng
     }
 
     private func fitCameraToRoute() {
-        var coords = routeCoords
+        var coords = displayRouteCoords
         if let ride, let lat = ride.lastLat, let lng = ride.lastLng {
-            coords.append(CLLocationCoordinate2D(latitude: lat, longitude: lng))
+            coords.append(GeoCoordinate.wgs84ToGCJ02(CLLocationCoordinate2D(latitude: lat, longitude: lng)))
         }
         guard !coords.isEmpty else { return }
         let lats = coords.map(\.latitude)
@@ -3253,6 +3525,28 @@ struct MapSwitchView: View {
         )
         camera = .region(MKCoordinateRegion(center: center, span: span))
     }
+
+    @MainActor
+    private func loadPlannedRouteIfNeeded() async {
+        guard !isFreeRide else {
+            plannedRouteCoords = []
+            return
+        }
+        let points = routeCoords
+        guard points.count >= 2 else {
+            plannedRouteCoords = []
+            return
+        }
+        if let cached = RoadRouteService.cachedRoute(through: points) {
+            plannedRouteCoords = cached
+            fitCameraToRoute()
+            return
+        }
+        let road = await RoadRouteService.route(through: points)
+        guard !Task.isCancelled else { return }
+        plannedRouteCoords = road
+        fitCameraToRoute()
+    }
 }
 
 
@@ -3264,4 +3558,10 @@ private func routeCheckpointGlyph(_ cp: Checkpoint, in checkpoints: [Checkpoint]
     if cp.id == sorted.first?.id { return "起" }
     if cp.id == sorted.last?.id { return "终" }
     return nil
+}
+
+private func routeCoordinateKey(_ coordinates: [CLLocationCoordinate2D]) -> String {
+    coordinates.map {
+        "\(Int(($0.latitude * 1_000_000).rounded())):\(Int(($0.longitude * 1_000_000).rounded()))"
+    }.joined(separator: ",")
 }

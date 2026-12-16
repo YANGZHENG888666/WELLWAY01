@@ -842,7 +842,7 @@ enum RideEncounterHistoryLoader {
         if let routeId = record.routeId,
            let loaded: Route = try? await client
                .from("routes")
-               .select("id, name, start_name, end_name, distance_m, elevation_m, difficulty, duration_min, map_url, cover_image_url, province, city")
+               .select("id, name, start_name, end_name, distance_m, elevation_m, duration_min, map_url, cover_image_url, province, city")
                .eq("id", value: routeId)
                .single()
                .execute()
@@ -1505,8 +1505,8 @@ struct TeamRidersView: View {
                     }
                 } else {
                     HStack(spacing: 8) {
-                        Image(systemName: "location.north.line")
-                            .font(.system(size: 13, weight: .medium))
+                        WellwayNavArrow()
+                            .frame(width: 15, height: 14)
                             .foregroundStyle(Theme.textSecondary)
                         Text("开始骑行并移动一段距离后，方向统计会在这里更新")
                             .font(.system(size: 12))
@@ -1552,7 +1552,13 @@ struct TeamRidersView: View {
         var people: [RideEncounterMoment] = []
         var showsPeople: Bool = true
         var showsEndpointLabels: Bool = false
+        @AppStorage(WellwayMapLayer.storageKey)
+        private var mapLayerRawValue = WellwayMapLayer.standard.rawValue
         @State private var image: UIImage?
+
+        private var mapLayer: WellwayMapLayer {
+            WellwayMapLayer(rawValue: mapLayerRawValue) ?? .standard
+        }
 
         private var validTrack: [CLLocationCoordinate2D] {
             track.filter { abs($0.latitude) <= 90 && abs($0.longitude) <= 180 }
@@ -1562,7 +1568,7 @@ struct TeamRidersView: View {
             GeometryReader { proxy in
                 let size = proxy.size
                 ZStack {
-                    Theme.background
+                    mapLayer.usesLightBasemap ? Theme.background : Theme.darkBackground
                     if let image {
                         Image(uiImage: image)
                             .resizable()
@@ -1584,13 +1590,13 @@ struct TeamRidersView: View {
                 }
                 .frame(width: size.width, height: size.height)
                 .clipped()
-                .task(id: "\(Int(size.width))x\(Int(size.height))-\(validTrack.count)-\(showsPeople)-\(showsEndpointLabels)-\(people.map(\.id).joined(separator: "|"))") {
-                    guard image == nil else { return }
+                .task(id: "\(mapLayer.rawValue)-\(Int(size.width))x\(Int(size.height))-\(validTrack.count)-\(showsPeople)-\(showsEndpointLabels)-\(people.map(\.id).joined(separator: "|"))") {
                     image = await RideMapSnapshot.render(
                         track: validTrack,
                         size: size,
                         people: showsPeople ? people : [],
-                        showsEndpointLabels: showsEndpointLabels
+                        showsEndpointLabels: showsEndpointLabels,
+                        layer: mapLayer
                     )
                 }
             }
@@ -1708,11 +1714,13 @@ struct TeamRidersView: View {
             track: [CLLocationCoordinate2D],
             size: CGSize,
             people: [RideEncounterMoment] = [],
-            showsEndpointLabels: Bool = false
+            showsEndpointLabels: Bool = false,
+            layer: WellwayMapLayer = .standard
         ) async -> UIImage? {
             guard track.count >= 2, size.width >= 24, size.height >= 24 else { return nil }
+            let mapTrack = GeoCoordinate.mapCoordinates(forWGS84: track)
             var hasher = Hasher()
-            for coordinate in track {
+            for coordinate in mapTrack {
                 hasher.combine(Int((coordinate.latitude * 100_000).rounded()))
                 hasher.combine(Int((coordinate.longitude * 100_000).rounded()))
             }
@@ -1720,12 +1728,12 @@ struct TeamRidersView: View {
                 "\($0.id)-\($0.direction.rawValue)-\($0.profile.avatar.rawValue)-"
                     + "\(Int(($0.anchor * 10_000).rounded()))"
             }.joined(separator: "|")
-            let key = "\(hasher.finalize())-\(track.count)-\(Int(size.width))x\(Int(size.height))-"
+            let key = "\(layer.rawValue)-\(hasher.finalize())-\(track.count)-\(Int(size.width))x\(Int(size.height))-"
                 + "\(showsEndpointLabels)-\(peopleKey)" as NSString
             if let hit = cache.object(forKey: key) { return hit }
 
-            let lats = track.map(\.latitude)
-            let lngs = track.map(\.longitude)
+            let lats = mapTrack.map(\.latitude)
+            let lngs = mapTrack.map(\.longitude)
             guard let minLat = lats.min(), let maxLat = lats.max(),
                   let minLng = lngs.min(), let maxLng = lngs.max() else { return nil }
             let center = CLLocationCoordinate2D(
@@ -1743,10 +1751,8 @@ struct TeamRidersView: View {
             options.size = size
             // 3x 屏上用 2x 快照会被系统二次放大，路网和文字都会发糊。
             options.scale = max(UIScreen.main.scale, 2)
-            options.mapType = .standard
-            // 浅色单色底图：页面是白的，深色块会把首屏压成一个洞。
-            // 去掉 POI、压掉彩色，只留路网和轨迹。
-            options.traitCollection = UITraitCollection(userInterfaceStyle: .light)
+            options.preferredConfiguration = layer.mapConfiguration
+            options.traitCollection = UITraitCollection(userInterfaceStyle: layer.interfaceStyle)
             options.showsBuildings = false
             options.pointOfInterestFilter = .excludingAll
 
@@ -1765,10 +1771,10 @@ struct TeamRidersView: View {
                 return nil
             }
 
-            let points = track.map { snapshot.point(for: $0) }
+            let points = mapTrack.map { snapshot.point(for: $0) }
             let renderer = UIGraphicsImageRenderer(size: size)
             let image = renderer.image { _ in
-                styledMap(snapshot.image).draw(in: CGRect(origin: .zero, size: size))
+                styledMap(snapshot.image, layer: layer).draw(in: CGRect(origin: .zero, size: size))
                 guard let start = points.first, let end = points.last else { return }
 
                 let path = UIBezierPath()
@@ -1780,10 +1786,20 @@ struct TeamRidersView: View {
                 let shortest = min(size.width, size.height)
                 let haloWidth: CGFloat = shortest < 100 ? 4.2 : 7
                 let lineWidth: CGFloat = shortest < 100 ? 1.8 : 2.8
-                UIColor.white.withAlphaComponent(0.92).setStroke()
+                let usesLightBasemap = layer.usesLightBasemap
+                let haloColor = usesLightBasemap
+                    ? UIColor.white.withAlphaComponent(0.92)
+                    : UIColor.black.withAlphaComponent(0.65)
+                let lineColor = usesLightBasemap
+                    ? UIColor(white: 0.08, alpha: 0.92)
+                    : UIColor.white.withAlphaComponent(0.95)
+                let ringColor = usesLightBasemap
+                    ? UIColor.white
+                    : UIColor.black.withAlphaComponent(0.62)
+                haloColor.setStroke()
                 path.lineWidth = haloWidth
                 path.stroke()
-                UIColor(white: 0.08, alpha: 0.92).setStroke()
+                lineColor.setStroke()
                 path.lineWidth = lineWidth
                 path.stroke()
 
@@ -1795,13 +1811,13 @@ struct TeamRidersView: View {
                         start,
                         color: UIColor(red: 0.98, green: 0.16, blue: 0.32, alpha: 1),
                         radius: 4.2,
-                        ringColor: .white
+                        ringColor: ringColor
                     )
                     drawEndpointDot(
                         end,
-                        color: UIColor(white: 0.08, alpha: 1),
+                        color: usesLightBasemap ? UIColor(white: 0.08, alpha: 1) : .white,
                         radius: 3.8,
-                        ringColor: .white
+                        ringColor: ringColor
                     )
                 }
 
@@ -1813,10 +1829,9 @@ struct TeamRidersView: View {
 
         private static let ciContext = CIContext(options: nil)
 
-        /// 底图只做轻度去饱和：保留路名、路网和街区肌理，
-        /// 但把公园绿、水域蓝压到几乎察觉不到。之前整张单色化再拉对比，
-        /// 路网被洗成一片雾，反而失去了“真实地图”的信息量。
-        private static func styledMap(_ image: UIImage) -> UIImage {
+        /// 浅色底图做轻度去饱和；标准、深色与卫星保留各自的地图观感。
+        private static func styledMap(_ image: UIImage, layer: WellwayMapLayer) -> UIImage {
+            guard layer == .light else { return image }
             guard let cgImage = image.cgImage,
                   let filter = CIFilter(name: "CIColorControls") else { return image }
             let input = CIImage(cgImage: cgImage)
@@ -3135,7 +3150,7 @@ struct TeamRidersView: View {
     }
 
     /// 出发前最需要快速判断的三个维度：多远、要爬多少、大概骑多久。
-    /// 难度作为第四项只在有值时出现；自由骑行没有这些数据就不渲染整行。
+    /// 自由骑行没有这些数据就不渲染整行。
     private func routeFacts(_ route: Route) -> [RouteFact] {
         var facts: [RouteFact] = []
         if route.distanceM > 0 {
@@ -3157,10 +3172,6 @@ struct TeamRidersView: View {
                 title: "预计用时",
                 value: RideDurationText.inline(minutes: minutes)
             ))
-        }
-        let difficulty = route.difficulty.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !difficulty.isEmpty {
-            facts.append(RouteFact(id: "difficulty", title: "路线难度", value: difficulty))
         }
         return facts
     }
@@ -3198,7 +3209,7 @@ struct TeamRidersView: View {
     }
 
     /// 给「今天热不热」补一个可执行判断：现在出发大概几点到。
-    /// 骑行中按真实均速和剩余里程算；出发前按路线难度对应的摩托巡航速度算。
+    /// 骑行中按真实均速和剩余里程算；出发前按路线预计巡航速度算。
     private var estimatedArrivalText: String? {
         guard let route = selectedRouteItem?.route, route.distanceM > 0 else { return nil }
 
@@ -4109,7 +4120,6 @@ struct TeamRidersView: View {
                     endName: end,
                     distanceM: distanceM,
                     elevationM: elevationM,
-                    difficulty: "中等",
                     durationMin: durationS / 60,
                     mapUrl: nil,
                     coverImageUrl: nil,
@@ -4317,13 +4327,15 @@ enum RideTrackMapSnapshot {
     static func render(
         track: [CLLocationCoordinate2D],
         size: CGSize,
-        showsEndpointLabels: Bool = true
+        showsEndpointLabels: Bool = true,
+        layer: WellwayMapLayer = .standard
     ) async -> UIImage? {
         await TeamRidersView.RideMapSnapshot.render(
             track: track,
             size: size,
             people: [],
-            showsEndpointLabels: showsEndpointLabels
+            showsEndpointLabels: showsEndpointLabels,
+            layer: layer
         )
     }
 }
@@ -4520,15 +4532,32 @@ enum RideEncounterFactory {
     /// 完成骑行后，依据本次里程、时长与路线稳定派生一组匿名相遇。
     /// 同一条路线、相近里程每次进入看到的是同一批人，不会刷新就换一批。
     static func moments(route: Route, summary: RideSummary) -> [RideEncounterMoment] {
-        let distanceKm = Double(summary.record?.distanceM ?? route.distanceM) / 1000
+        let distanceM = summary.record?.distanceM ?? route.distanceM
+        let durationS = durationSeconds(route: route, summary: summary)
+        return moments(
+            routeId: route.id,
+            rideId: summary.record?.id,
+            distanceM: distanceM,
+            durationS: durationS
+        )
+    }
+
+    /// 与完成页共用同一套匿名规则：只返回聚合相遇事实，不暴露骑手名单。
+    /// 历史「此刻」参考没有完整 RideSummary 时，用路线与当时的里程、时长直接派生。
+    static func moments(
+        routeId: Int,
+        rideId: UUID?,
+        distanceM: Int,
+        durationS: Int
+    ) -> [RideEncounterMoment] {
+        let distanceKm = Double(distanceM) / 1000
         guard distanceKm >= 0.4 else { return [] }
 
-        let durationS = durationSeconds(route: route, summary: summary)
         // 把本次骑行 id 混进种子：同一路线的不同场次会得到不同的一批人，
         // 同一场次反复进入则完全稳定。不能用 hashValue，跨启动会变。
-        let rideSalt = stableSeed(summary.record?.id)
+        let rideSalt = stableSeed(rideId)
         var generator = RiderSeededGenerator(
-            seed: UInt64(bitPattern: Int64(route.id)) &* 31
+            seed: UInt64(bitPattern: Int64(routeId)) &* 31
                 &+ UInt64(max(1, durationS / 60))
                 &+ UInt64(max(1, Int(distanceKm * 10)))
                 &+ rideSalt &* 2_654_435_761
@@ -4539,7 +4568,7 @@ enum RideEncounterFactory {
             max(2, 2 + Int(distanceKm / 7) + (durationS > 3_600 ? 1 : 0) + generator.int(0...1))
         )
         let roster = RiderDirectory.roster(
-            routeId: route.id,
+            routeId: routeId,
             count: count,
             limit: count,
             seedSalt: rideSalt &* 97 &+ 0x51ED
@@ -4561,6 +4590,7 @@ enum RideEncounterFactory {
             let (anchor, direction) = pair
             let jitter = generator.int(-2...2)
             let minutes = min(totalMinutes, max(1, Int(Double(totalMinutes) * anchor) + jitter))
+            let overlapMinutes = generator.int(3...13)
             return RideEncounterMoment(
                 id: "\(profile.id)-\(direction.rawValue)-\(String(format: "%.2f", anchor))",
                 profile: profile,
@@ -4569,7 +4599,7 @@ enum RideEncounterFactory {
                 minutesIntoRide: minutes,
                 passIndex: index == repeatRiderIndex ? 2 : 1,
                 feature: feature(for: profile.style),
-                overlapMinutes: generator.int(3...13)
+                overlapMinutes: overlapMinutes
             )
         }
         .sorted { $0.anchor < $1.anchor }
@@ -4687,47 +4717,6 @@ private struct RideEncounterFilter: Equatable {
     }
 }
 
-// MARK: - 相遇回顾地图
-
-private enum EncounterMapStyle: String, CaseIterable, Identifiable {
-    case graphite
-    case standard
-    case satellite
-    case hybrid
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .graphite: return "深色"
-        case .standard: return "标准"
-        case .satellite: return "卫星"
-        case .hybrid: return "混合"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .graphite: return "circle.lefthalf.filled"
-        case .standard: return "map"
-        case .satellite: return "globe.asia.australia.fill"
-        case .hybrid: return "square.stack.3d.up.fill"
-        }
-    }
-
-    var mapType: MKMapType {
-        switch self {
-        case .graphite: return .mutedStandard
-        case .standard: return .standard
-        case .satellite: return .satellite
-        case .hybrid: return .hybrid
-        }
-    }
-
-    /// 深色底图（黑白 / 卫星 / 混合）都走深色 UI 风格。
-    var usesDarkBase: Bool { self != .standard }
-}
-
 // MARK: - 对向页底图（MKMapView）
 
 /// SwiftUI 的 `Map` 在同一视图里换 `mapStyle` 时不会重绘底图（同一个
@@ -4746,7 +4735,7 @@ private final class EncounterMapBridge {
 }
 
 private struct EncounterBaseMap: UIViewRepresentable {
-    let style: EncounterMapStyle
+    let style: WellwayMapLayer
     let initialRegion: MKCoordinateRegion
     let resetToken: Int
     let bridge: EncounterMapBridge
@@ -4794,7 +4783,7 @@ private struct EncounterBaseMap: UIViewRepresentable {
 
     final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         var parent: EncounterBaseMap
-        var appliedStyle: EncounterMapStyle?
+        var appliedStyle: WellwayMapLayer?
         var appliedResetToken: Int
         var setRegion: MKCoordinateRegion
 
@@ -4804,10 +4793,10 @@ private struct EncounterBaseMap: UIViewRepresentable {
             self.setRegion = parent.initialRegion
         }
 
-        func applyStyle(_ style: EncounterMapStyle, to map: MKMapView) {
+        func applyStyle(_ style: WellwayMapLayer, to map: MKMapView) {
             appliedStyle = style
-            map.mapType = style.mapType
-            map.overrideUserInterfaceStyle = style.usesDarkBase ? .dark : .light
+            map.preferredConfiguration = style.mapConfiguration
+            map.overrideUserInterfaceStyle = style.interfaceStyle
         }
 
         func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
@@ -4895,6 +4884,7 @@ private struct EncounterRouteShape: Shape {
 /// 这里不做简化、不做示意线，anchor 0...1 始终对应真实里程比例。
 private struct EncounterTrackMath {
     let points: [CLLocationCoordinate2D]
+    let mapPoints: [CLLocationCoordinate2D]
     let cumulative: [CLLocationDistance]
     let total: CLLocationDistance
 
@@ -4916,6 +4906,7 @@ private struct EncounterTrackMath {
         }
 
         points = cleaned
+        mapPoints = GeoCoordinate.mapCoordinates(forWGS84: cleaned)
         cumulative = distances
         total = running
     }
@@ -4951,16 +4942,20 @@ private struct EncounterTrackMath {
         )
     }
 
+    func mapCoordinate(at anchor: Double) -> CLLocationCoordinate2D? {
+        coordinate(at: anchor).map { GeoCoordinate.wgs84ToGCJ02($0) }
+    }
+
     func fittedRegion() -> MKCoordinateRegion {
-        guard points.count >= 2 else {
+        guard mapPoints.count >= 2 else {
             return MKCoordinateRegion(
                 center: CLLocationCoordinate2D(latitude: 39.9042, longitude: 116.4074),
                 span: MKCoordinateSpan(latitudeDelta: 0.08, longitudeDelta: 0.08)
             )
         }
 
-        let latitudes = points.map(\.latitude)
-        let longitudes = points.map(\.longitude)
+        let latitudes = mapPoints.map(\.latitude)
+        let longitudes = mapPoints.map(\.longitude)
         guard let minLat = latitudes.min(), let maxLat = latitudes.max(),
               let minLng = longitudes.min(), let maxLng = longitudes.max() else {
             return MKCoordinateRegion(
@@ -5127,7 +5122,7 @@ struct RideEncounterView: View {
     @State private var cameraRevision = 0
     @State private var resetToken = 0
     @State private var mapBridge = EncounterMapBridge()
-    @State private var mapStyle: EncounterMapStyle = .graphite
+    @AppStorage(WellwayMapLayer.storageKey) private var mapStyleRawValue = WellwayMapLayer.standard.rawValue
     @State private var filter = RideEncounterFilter()
     @State private var selectedMomentID: String?
     @State private var selectedClusterSize = 1
@@ -5139,6 +5134,10 @@ struct RideEncounterView: View {
     @State private var pendingFollowProfile: RiderProfile?
     @State private var followTipOptOut = false
     @AppStorage("encounterFollowReminderDismissed") private var followReminderDismissed = false
+
+    private var mapStyle: WellwayMapLayer {
+        WellwayMapLayer(rawValue: mapStyleRawValue) ?? .standard
+    }
 
     init(route: Route, summary: RideSummary) {
         self.route = route
@@ -5263,7 +5262,7 @@ struct RideEncounterView: View {
     private func routeStroke(width: CGFloat, color: Color) -> some View {
         EncounterRouteShape(
             bridge: mapBridge,
-            coordinates: trackMath.points,
+            coordinates: trackMath.mapPoints,
             revision: cameraRevision
         )
         .stroke(
@@ -5274,7 +5273,7 @@ struct RideEncounterView: View {
 
     private func startEndOverlay(bridge: EncounterMapBridge) -> some View {
         ZStack {
-            if let start = trackMath.points.first,
+            if let start = trackMath.mapPoints.first,
                let point = bridge.convert(start),
                point.x.isFinite, point.y.isFinite {
                 ZStack {
@@ -5292,8 +5291,8 @@ struct RideEncounterView: View {
                 .position(point)
             }
 
-            if trackMath.points.count >= 2,
-               let end = trackMath.points.last,
+            if trackMath.mapPoints.count >= 2,
+               let end = trackMath.mapPoints.last,
                let point = bridge.convert(end),
                point.x.isFinite, point.y.isFinite {
                 ZStack {
@@ -5400,10 +5399,10 @@ struct RideEncounterView: View {
                     Label("回到全程", systemImage: "arrow.up.left.and.arrow.down.right")
                 }
                 Divider()
-                ForEach(EncounterMapStyle.allCases) { style in
+                ForEach(WellwayMapLayer.allCases) { style in
                     Button {
                         Haptics.selection()
-                        mapStyle = style
+                        mapStyleRawValue = style.rawValue
                     } label: {
                         Label(
                             style.title,
@@ -5419,6 +5418,8 @@ struct RideEncounterView: View {
                     .background(Circle().fill(Color.white.opacity(0.10)))
             }
             .accessibilityLabel("地图图层与全览")
+            .accessibilityValue(mapStyle.title)
+            .accessibilityHint("切换浅色、深色、标准或卫星地图")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
@@ -5803,7 +5804,7 @@ struct RideEncounterView: View {
         var spots: [EncounterMapSpot] = []
 
         for (index, moment) in moments.enumerated() {
-            guard let coordinate = trackMath.coordinate(at: moment.anchor),
+            guard let coordinate = trackMath.mapCoordinate(at: moment.anchor),
                   let base = bridge.convert(coordinate) else { continue }
             guard base.x.isFinite, base.y.isFinite else { continue }
             guard base.x > -160, base.x < size.width + 160,
@@ -5811,8 +5812,8 @@ struct RideEncounterView: View {
 
             let beforeAnchor = max(0, moment.anchor - 0.004)
             let afterAnchor = min(1, moment.anchor + 0.004)
-            let before = trackMath.coordinate(at: beforeAnchor).flatMap { bridge.convert($0) }
-            let after = trackMath.coordinate(at: afterAnchor).flatMap { bridge.convert($0) }
+            let before = trackMath.mapCoordinate(at: beforeAnchor).flatMap { bridge.convert($0) }
+            let after = trackMath.mapCoordinate(at: afterAnchor).flatMap { bridge.convert($0) }
 
             var tangent = CGPoint(x: 0, y: -1)
             if let before, let after {

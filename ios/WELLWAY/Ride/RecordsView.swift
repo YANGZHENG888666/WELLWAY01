@@ -603,6 +603,12 @@ struct RecordsView: View {
 private struct RecordTrackFullScreenView: View {
     let points: [CLLocationCoordinate2D]
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(WellwayMapLayer.storageKey)
+    private var mapLayerRawValue = WellwayMapLayer.standard.rawValue
+
+    private var mapLayer: WellwayMapLayer {
+        WellwayMapLayer(rawValue: mapLayerRawValue) ?? .standard
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -637,6 +643,35 @@ private struct RecordTrackFullScreenView: View {
                     .foregroundStyle(.white)
 
                 Spacer(minLength: 0)
+
+                Menu {
+                    ForEach(WellwayMapLayer.allCases) { layer in
+                        Button {
+                            guard layer != mapLayer else { return }
+                            Haptics.selection()
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                mapLayerRawValue = layer.rawValue
+                            }
+                        } label: {
+                            Label(
+                                layer.title,
+                                systemImage: layer == mapLayer ? "checkmark" : layer.icon
+                            )
+                        }
+                    }
+                } label: {
+                    Image(systemName: "square.3.layers.3d")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(Color.black.opacity(0.45), in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 1))
+                        .contentShape(Circle())
+                        .frame(width: 48, height: 48)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("地图图层")
+                .accessibilityValue(mapLayer.title)
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)
@@ -653,10 +688,16 @@ private struct RecordTrackMap: View {
     let points: [CLLocationCoordinate2D]
     /// 记录详情里的缩略图锁死手势，避免和页面滚动打架；全屏页才放开缩放与拖动。
     var interactive: Bool = false
+    @AppStorage(WellwayMapLayer.storageKey)
+    private var mapLayerRawValue = WellwayMapLayer.standard.rawValue
     @State private var camera: MapCameraPosition = .automatic
 
+    private var mapLayer: WellwayMapLayer {
+        WellwayMapLayer(rawValue: mapLayerRawValue) ?? .standard
+    }
+
     /// 长骑行只抽稀展示；原始点位仍完整保存在记录里。
-    private var displayPoints: [CLLocationCoordinate2D] {
+    private var sampledPoints: [CLLocationCoordinate2D] {
         let maxCount = 1_200
         guard points.count > maxCount else { return points }
         let step = Int(ceil(Double(points.count) / Double(maxCount)))
@@ -668,37 +709,50 @@ private struct RecordTrackMap: View {
         return sampled
     }
 
+    private var displayPoints: [CLLocationCoordinate2D] {
+        GeoCoordinate.mapCoordinates(forWGS84: sampledPoints)
+    }
+
     var body: some View {
         Map(position: $camera, interactionModes: interactive ? .all : []) {
             MapPolyline(coordinates: displayPoints)
-                .stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                .stroke(
+                    mapLayer.usesLightBasemap ? Color.white.opacity(0.92) : Color.black.opacity(0.65),
+                    style: StrokeStyle(lineWidth: 5.5, lineCap: .round, lineJoin: .round)
+                )
+            MapPolyline(coordinates: displayPoints)
+                .stroke(
+                    mapLayer.usesLightBasemap ? Color(white: 0.08) : Color.white,
+                    style: StrokeStyle(lineWidth: 2.8, lineCap: .round, lineJoin: .round)
+                )
 
             if let first = displayPoints.first {
                 Annotation("", coordinate: first) {
                     Circle()
                         .fill(Theme.success)
                         .frame(width: 11, height: 11)
-                        .overlay(Circle().stroke(.white, lineWidth: 2))
+                        .overlay(Circle().stroke(mapLayer.usesLightBasemap ? Color(white: 0.08) : .white, lineWidth: 2))
                 }
             }
 
             if let last = displayPoints.last {
                 Annotation("", coordinate: last) {
                     Circle()
-                        .fill(.white)
+                        .fill(mapLayer.usesLightBasemap ? Color(white: 0.08) : Color.white)
                         .frame(width: 11, height: 11)
-                        .overlay(Circle().stroke(Theme.darkBackground, lineWidth: 2))
+                        .overlay(Circle().stroke(mapLayer.usesLightBasemap ? Color.white : Color.black.opacity(0.65), lineWidth: 2))
                 }
             }
         }
-        .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
-        .environment(\.colorScheme, .dark)
+        .mapStyle(mapLayer.mapStyle)
+        .environment(\.colorScheme, mapLayer.colorScheme)
+        .id(mapLayer)
         .onAppear { camera = .region(region) }
     }
 
     private var region: MKCoordinateRegion {
-        let lats = points.map(\.latitude)
-        let lngs = points.map(\.longitude)
+        let lats = displayPoints.map(\.latitude)
+        let lngs = displayPoints.map(\.longitude)
         guard let minLat = lats.min(), let maxLat = lats.max(),
               let minLng = lngs.min(), let maxLng = lngs.max() else {
             return MKCoordinateRegion(
@@ -764,7 +818,7 @@ final class RecordsStore {
         do {
             let loaded: [Route] = try await client
                 .from("routes")
-                .select("id, name, start_name, end_name, distance_m, elevation_m, difficulty, duration_min, map_url, cover_image_url, province, city")
+                .select("id, name, start_name, end_name, distance_m, elevation_m, duration_min, map_url, cover_image_url, province, city")
                 .eq("is_active", value: true)
                 .execute()
                 .value
@@ -1120,7 +1174,7 @@ final class RecordsStore {
         )
         let route = Route(
             id: routeId, name: "洱海环湖", startName: "大理古城", endName: "双廊古镇",
-            distanceM: 8240, elevationM: 138, difficulty: "适中", durationMin: 45,
+            distanceM: 8240, elevationM: 138, durationMin: 45,
             mapUrl: nil, coverImageUrl: nil, province: "云南", city: "大理"
         )
         let checkpoints = [
@@ -2059,7 +2113,8 @@ struct RecordDetailView: View {
             if record.hasRecordedTrack, (store.trackByRide[record.id]?.count ?? 0) < 2 {
                 await store.loadTrack(for: record.id)
             }
-            let coordinates = (store.trackByRide[record.id] ?? []).map {
+            let trackPoints = store.trackByRide[record.id] ?? []
+            let coordinates = trackPoints.map {
                 CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng)
             }
             let route = record.routeId.flatMap { store.routesById[$0] }
@@ -2085,21 +2140,62 @@ struct RecordDetailView: View {
             }
 
             var payload: [Any] = [shareText(record)]
-            if let image = await RideShareLongCardRenderer.image(
-                routeName: store.displayName(for: record),
-                dateText: formatDate(record.startedAt),
-                endpoints: endpoints,
-                metrics: Array(metrics.prefix(5)),
-                coordinates: coordinates
-            ) {
-                payload.append(image)
-            } else if let image = RideShareCardRenderer.image(
+            let hasTrack = coordinates.count >= 2
+            var appended = false
+            if hasTrack {
+                let trackMaxAltitude = store.trackByRide[record.id]?
+                    .compactMap(\.altitude)
+                    .max()
+                let maxAltitude = record.maxAltitudeM
+                    ?? trackMaxAltitude.map { Int($0.rounded()) }
+                let visuals = RideShareLongCardVisualData(
+                    splits: RideSplitBuilder.splits(from: trackPoints),
+                    speedProfile: RideSpeedAnalyzer.profile(points: trackPoints),
+                    distanceM: record.distanceM,
+                    durationS: record.durationS,
+                    maxSpeedKmh: record.maxSpeedKmh ?? 0,
+                    avgSpeedKmh: record.avgSpeedKmh ?? 0
+                )
+                let longData = RideShareLongCardData(
+                    routeName: store.displayName(for: record),
+                    vehicleName: store.vehicleName(for: record),
+                    dateText: RideShareLongCardFormat.date(record.startedAt),
+                    distanceText: RideShareLongCardFormat.distanceKm(
+                        record.distanceM,
+                        hasTrack: hasTrack
+                    ),
+                    maxSpeedText: RideShareLongCardFormat.speed(
+                        record.maxSpeedKmh,
+                        hasTrack: hasTrack
+                    ),
+                    durationText: RideShareLongCardFormat.duration(record.durationS),
+                    avgSpeedText: RideShareLongCardFormat.speed(
+                        record.avgSpeedKmh,
+                        hasTrack: hasTrack
+                    ),
+                    maxAltitudeText: RideShareLongCardFormat.maxAltitude(
+                        maxAltitude,
+                        hasTrack: hasTrack
+                    ),
+                    accelerationText: "--",
+                    avatarStyle: RiderProfileStore.shared.me.avatar,
+                    visuals: visuals
+                )
+                if let image = await RideShareLongCardRenderer.image(
+                    data: longData,
+                    coordinates: coordinates
+                ) {
+                    payload.append(image)
+                    appended = true
+                }
+            }
+            if !appended, let image = RideShareCardRenderer.image(
                 routeName: store.displayName(for: record),
                 dateText: formatDate(record.startedAt),
                 endpoints: endpoints,
                 metrics: Array(metrics.prefix(4)),
                 unitPoints: trackUnitPoints(coordinates),
-                hasTrack: coordinates.count >= 2
+                hasTrack: hasTrack
             ) {
                 payload.append(image)
             }

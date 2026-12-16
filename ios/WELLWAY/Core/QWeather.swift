@@ -159,7 +159,8 @@ enum QWeather {
             URLQueryItem(name: "lang", value: "zh"),
         ]
         guard let url = comps.url else { throw QWeatherError.api("bad_url") }
-        let request = URLRequest(url: url, timeoutInterval: 6)
+        var request = URLRequest(url: url, timeoutInterval: 6)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, _) = try await URLSession.shared.data(for: request)
         return try JSONDecoder().decode(T.self, from: data)
     }
@@ -175,7 +176,8 @@ enum QWeather {
             URLQueryItem(name: "lang", value: "zh"),
         ]
         guard let url = comps.url else { throw QWeatherError.api("bad_url") }
-        let request = URLRequest(url: url, timeoutInterval: 6)
+        var request = URLRequest(url: url, timeoutInterval: 6)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, _) = try await URLSession.shared.data(for: request)
         return try JSONDecoder().decode(AlertResponse.self, from: data)
     }

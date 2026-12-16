@@ -181,7 +181,7 @@ struct FavoriteRoutesView: View {
         do {
             let fetched: [Route] = try await client
                 .from("routes")
-                .select("id, name, start_name, end_name, distance_m, elevation_m, difficulty, duration_min, map_url, cover_image_url, province, city")
+                .select("id, name, start_name, end_name, distance_m, elevation_m, duration_min, map_url, cover_image_url, province, city")
                 .in("id", values: ids)
                 .eq("is_active", value: true)
                 .order("id")
@@ -237,7 +237,7 @@ struct FavoriteRoutesView: View {
         let km = Double(route.distanceM) / 1000
         let value = km == km.rounded() ? String(format: "%.0f", km) : String(format: "%.1f", km)
         let distance = value + (spoken ? " 公里" : " km")
-        return [regionText(route), distance, route.difficulty]
+        return [regionText(route), distance]
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             .joined(separator: "  ")
     }

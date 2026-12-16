@@ -1,13 +1,10 @@
-# WELL WAY 官网
+# WELLWAY 官网
 
-纯静态官网，含 `index.html`（首页）、`privacy.html`（隐私政策）、`terms.html`（用户协议）。
+纯静态官网，包含 `index.html`（首页）、`privacy.html`（隐私政策）、`terms.html`（用户协议）。
 
-> 2026-09-07 品牌更新：所有 logo 位使用第四版「反白」方形徽标
-> （米白底 `#f0efeb` + 黑色箭头，源文件见 `assets/logo-full-cream.png`、`assets/logo.svg`）。
-> 2026-08-26 重构为黑白橙配色版（橙色 `#f04818` 仅作小面积点缀）：
-> 深色英雄区 → 3D 路线走廊滚动飞行（ScrollTrigger pin + scrub）→ 浅色产品展示
-> （弹性卡片堆叠，悬停扇形展开、点击弹性置顶）→ 功能 → 三步出发 → 下载 → 页脚。
-> GSAP 3.13 已本地化到 `assets/vendor/`，无 CDN 依赖。
+> 2026-12-16 官网改版：参考 Dropset 的暗色高对比风格，采用巨型中文排版、大留白、Bento 圆角卡片和巨型页脚 CTA。
+> 首页已替换为当前品牌图标、最新 App 界面截图与预设拟人头像，资源位于 `assets/app-icon.png`、`assets/screens/`、`assets/avatars/`、`assets/bike.png`。
+> 页面动效仅使用原生 CSS 与 `IntersectionObserver`，无外部 CDN 依赖，并支持 `prefers-reduced-motion`。
 
 ## 本地预览
 
@@ -18,10 +15,10 @@ cd website && python3 -m http.server 8000
 
 ## 上架前必改（TODO 标记）
 
-搜索 `TODO`，共 4 处，均在 `index.html`：
+搜索 `TODO`，共 3 类，均在 `index.html`：
 
-1. 3 处 App Store 下载链接 → 替换为 App Store 真实短链
-2. 1 处联系邮箱 `contact@wellway.app` → 替换为真实邮箱
+1. App Store 下载链接（3 处）→ 替换为 App Store 真实短链
+2. 联系邮箱 `contact@wellway.app` → 替换为真实邮箱
 3. 页脚 ICP 备案号 → 备案通过后填写
 
 ## 部署到 Cloudflare Pages（推荐，免费）
@@ -48,9 +45,3 @@ npx wrangler pages deploy . --project-name wellway
 | `/` | 官网首页 |
 | `/privacy.html` | 个人信息处理规则（隐私政策） |
 | `/terms.html` | 用户服务协议 |
-
-## 上架前必改（TODO 标记，均在 `index.html`）
-
-1. 3 处 App Store 下载链接 → 替换为真实短链
-2. 1 处联系邮箱 `contact@wellway.app` → 替换为真实邮箱
-3. 页脚 ICP 备案号 → 备案通过后填写

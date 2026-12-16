@@ -8,65 +8,84 @@ import UIKit
 /// 他人的档案后续由后端匿名接口下发；当前按路线与序号稳定派生，
 /// 保证同一条线每次进入看到的是同一批人，不会「刷新就换一批」。
 enum RiderAvatarStyle: String, CaseIterable, Codable, Identifiable, Hashable {
-    case ridge, dusk, canyon, coast, night, asphalt, meadow, amber
+    case preset01, preset02, preset03, preset04, preset05, preset06
+    case preset07, preset08, preset09, preset10, preset11, preset12
+    case preset13, preset14, preset15, preset16, preset17
 
     var id: String { rawValue }
 
-    var title: String {
-        switch self {
-        case .ridge: return "山脊"
-        case .dusk: return "暮色"
-        case .canyon: return "峡谷"
-        case .coast: return "海风"
-        case .night: return "夜航"
-        case .asphalt: return "柏油"
-        case .meadow: return "草甸"
-        case .amber: return "暖灯"
+    var number: Int {
+        Int(rawValue.dropFirst(6)) ?? 1
+    }
+
+    /// Asset 名称与导入的 17 张透明底头像一一对应。
+    var imageName: String {
+        String(format: "PresetAvatar%02d", number)
+    }
+
+    /// 存入 profiles.avatar_url 的稳定标识，不依赖本机图片路径。
+    var presetIdentifier: String {
+        String(format: "preset:%02d", number)
+    }
+
+    var accessibilityTitle: String {
+        "预设头像 \(number)"
+    }
+
+    init?(presetIdentifier value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return nil }
+
+        let token: String
+        if trimmed.hasPrefix("preset:") {
+            token = String(trimmed.dropFirst("preset:".count))
+        } else if trimmed.hasPrefix("preset") {
+            token = trimmed
+        } else if let legacy = Self.legacyRawValues[trimmed] {
+            self = legacy
+            return
+        } else {
+            return nil
+        }
+
+        let normalized = token.hasPrefix("preset") ? token : "preset\(token)"
+        if let style = RiderAvatarStyle(rawValue: normalized) {
+            self = style
+        } else if let legacy = Self.legacyRawValues[token] {
+            self = legacy
+        } else {
+            return nil
         }
     }
 
-    var symbol: String {
-        switch self {
-        case .ridge: return "mountain.2.fill"
-        case .dusk: return "sun.horizon.fill"
-        case .canyon: return "road.lanes"
-        case .coast: return "wind"
-        case .night: return "moon.stars.fill"
-        case .asphalt: return "circle.grid.cross.fill"
-        case .meadow: return "leaf.fill"
-        case .amber: return "flame.fill"
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        if let exact = RiderAvatarStyle(rawValue: raw) {
+            self = exact
+        } else if let legacy = Self.legacyRawValues[raw.lowercased()] {
+            self = legacy
+        } else {
+            self = .preset01
         }
     }
 
-    /// 莫兰迪色系，避免匿名头像抢掉页面主角。
-    var gradient: [Color] {
-        switch self {
-        case .ridge:
-            return [Color(red: 0.20, green: 0.26, blue: 0.30),
-                    Color(red: 0.33, green: 0.41, blue: 0.46)]
-        case .dusk:
-            return [Color(red: 0.36, green: 0.30, blue: 0.45),
-                    Color(red: 0.56, green: 0.45, blue: 0.60)]
-        case .canyon:
-            return [Color(red: 0.47, green: 0.32, blue: 0.25),
-                    Color(red: 0.66, green: 0.50, blue: 0.40)]
-        case .coast:
-            return [Color(red: 0.23, green: 0.36, blue: 0.42),
-                    Color(red: 0.38, green: 0.55, blue: 0.60)]
-        case .night:
-            return [Color(red: 0.13, green: 0.15, blue: 0.22),
-                    Color(red: 0.26, green: 0.30, blue: 0.42)]
-        case .asphalt:
-            return [Color(red: 0.28, green: 0.29, blue: 0.31),
-                    Color(red: 0.45, green: 0.46, blue: 0.48)]
-        case .meadow:
-            return [Color(red: 0.27, green: 0.38, blue: 0.29),
-                    Color(red: 0.44, green: 0.56, blue: 0.42)]
-        case .amber:
-            return [Color(red: 0.48, green: 0.35, blue: 0.20),
-                    Color(red: 0.68, green: 0.53, blue: 0.34)]
-        }
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
     }
+
+    /// 旧版程序化色板只保存在本机，升级后映射到新的预设头像，保留原选中状态。
+    private static let legacyRawValues: [String: RiderAvatarStyle] = [
+        "ridge": .preset01,
+        "dusk": .preset02,
+        "canyon": .preset03,
+        "coast": .preset04,
+        "night": .preset05,
+        "asphalt": .preset06,
+        "meadow": .preset07,
+        "amber": .preset08
+    ]
 }
 
 enum RideStyleTag: String, CaseIterable, Codable, Identifiable, Hashable {
@@ -259,146 +278,52 @@ struct RiderSeededGenerator {
 
 // MARK: - 头像
 
-/// 匿名头像不再用「渐变圆 + SF Symbol」：几何符号一眼就是占位图，
-/// 放在相遇、关注列表和地图节点里都缺少「这是一个人」的直觉。
-/// 这里用 Core Graphics 画一个戴头盔的骑手半身像：
-/// 肩膀 / 脖颈 / 脸 / 头盔 / 风镜 / 下颌带，全部由预设色板决定，
-/// 不读取任何照片，也不暴露真实身份。位图按「色板 + 尺寸」缓存。
+/// 匿名头像统一使用 WellWay 预设的透明底人物插画。
+/// 不读取相册、不暴露真实身份；位图按「头像 + 尺寸」缓存。
 enum RiderPortraitRenderer {
     private static let cache = NSCache<NSString, UIImage>()
 
     static func image(for style: RiderAvatarStyle, diameter: CGFloat) -> UIImage {
         let side = max(10, diameter.rounded(.up))
-        let key = "\(style.rawValue)-\(Int((side * 3).rounded()))" as NSString
+        let key = "\(style.rawValue)-\(Int(side))" as NSString
         if let hit = cache.object(forKey: key) { return hit }
 
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side))
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        format.scale = max(2, UIScreen.main.scale)
+        let renderer = UIGraphicsImageRenderer(
+            size: CGSize(width: side, height: side),
+            format: format
+        )
         let image = renderer.image { context in
-            draw(style: style, side: side, context: context.cgContext)
+            let rect = CGRect(x: 0, y: 0, width: side, height: side)
+            let circle = UIBezierPath(ovalIn: rect)
+            context.cgContext.saveGState()
+            circle.addClip()
+            if let preset = UIImage(named: style.imageName) {
+                preset.draw(in: rect)
+            } else {
+                drawFallback(in: rect)
+            }
+            context.cgContext.restoreGState()
         }
         cache.setObject(image, forKey: key)
         return image
     }
 
-    private static func draw(style: RiderAvatarStyle, side s: CGFloat, context ctx: CGContext) {
-        let helmet = UIColor(style.gradient[0])
-        let jacket = UIColor(style.gradient[1])
-        let helmetShade = helmet.darkened(0.78)
-        let jacketShade = jacket.darkened(0.76)
-        let backdrop = UIColor.white.mixed(with: jacket, amount: 0.12)
-        let backdropDeep = UIColor.white.mixed(with: jacket, amount: 0.26)
-        let skin = UIColor(red: 0.95, green: 0.79, blue: 0.66, alpha: 1)
-        let skinShade = UIColor(red: 0.88, green: 0.69, blue: 0.56, alpha: 1)
-        let visor = UIColor(red: 0.09, green: 0.11, blue: 0.14, alpha: 0.95)
-        let feature = UIColor(red: 0.24, green: 0.16, blue: 0.12, alpha: 0.9)
+    private static func drawFallback(in rect: CGRect) {
+        let side = rect.width
+        UIColor(red: 0.93, green: 0.93, blue: 0.92, alpha: 1).setFill()
+        UIBezierPath(ovalIn: rect).fill()
 
-        func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
-            CGRect(x: x * s, y: y * s, width: w * s, height: h * s)
-        }
-        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: x * s, y: y * s)
-        }
-
-        ctx.saveGState()
-        UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: s, height: s)).addClip()
-
-        // 底色：一点色板的浅色晕染，让头像在白色列表里仍有边界。
-        backdrop.setFill()
-        UIBezierPath(rect: CGRect(x: 0, y: 0, width: s, height: s)).fill()
-        backdropDeep.setFill()
-        UIBezierPath(ovalIn: rect(0.12, 0.62, 0.76, 0.56)).fill()
-
-        // 肩膀 / 骑行外套
-        let shoulders = UIBezierPath(ovalIn: rect(-0.03, 0.735, 1.06, 0.60))
-        jacket.setFill()
-        shoulders.fill()
-
-        // 领口
-        let collar = UIBezierPath(roundedRect: rect(0.355, 0.700, 0.29, 0.105),
-                                  cornerRadius: 0.045 * s)
-        jacketShade.setFill()
-        collar.fill()
-
-        // 脖颈
-        skinShade.setFill()
-        UIBezierPath(roundedRect: rect(0.425, 0.575, 0.15, 0.20), cornerRadius: 0.055 * s).fill()
-
-        // 耳朵
-        skin.setFill()
-        UIBezierPath(ovalIn: rect(0.262, 0.455, 0.078, 0.096)).fill()
-        UIBezierPath(ovalIn: rect(0.660, 0.455, 0.078, 0.096)).fill()
-
-        // 脸
-        let face = UIBezierPath(ovalIn: rect(0.292, 0.232, 0.416, 0.474))
-        skin.setFill()
-        face.fill()
-
-        // 下巴阴影，避免脸和脖子糊成一块
-        skinShade.withAlphaComponent(0.45).setFill()
-        UIBezierPath(ovalIn: rect(0.345, 0.610, 0.30, 0.12)).fill()
-
-        // 头盔：顶部拱形 + 略微下压的下沿
-        let dome = UIBezierPath()
-        dome.move(to: point(0.250, 0.505))
-        dome.addCurve(to: point(0.750, 0.505),
-                      controlPoint1: point(0.250, 0.150),
-                      controlPoint2: point(0.750, 0.150))
-        dome.addLine(to: point(0.750, 0.548))
-        dome.addCurve(to: point(0.250, 0.548),
-                      controlPoint1: point(0.655, 0.610),
-                      controlPoint2: point(0.345, 0.610))
-        dome.close()
-        helmet.setFill()
-        dome.fill()
-
-        // 头盔高光
-        UIColor.white.withAlphaComponent(0.18).setFill()
-        UIBezierPath(ovalIn: rect(0.305, 0.195, 0.205, 0.098)).fill()
-
-        // 风镜
-        let visorPath = UIBezierPath(roundedRect: rect(0.298, 0.345, 0.404, 0.118),
-                                     cornerRadius: 0.058 * s)
-        visor.setFill()
-        visorPath.fill()
-        UIColor.white.withAlphaComponent(0.22).setFill()
-        UIBezierPath(roundedRect: rect(0.325, 0.362, 0.175, 0.026),
-                     cornerRadius: 0.013 * s).fill()
-
-        // 下颌带
-        let strap = UIBezierPath()
-        strap.move(to: point(0.315, 0.470))
-        strap.addCurve(to: point(0.462, 0.660),
-                       controlPoint1: point(0.345, 0.590),
-                       controlPoint2: point(0.400, 0.640))
-        strap.move(to: point(0.685, 0.470))
-        strap.addCurve(to: point(0.538, 0.660),
-                       controlPoint1: point(0.655, 0.590),
-                       controlPoint2: point(0.600, 0.640))
-        strap.lineCapStyle = .round
-        strap.lineWidth = max(1, 0.016 * s)
-        helmetShade.setStroke()
-        strap.stroke()
-
-        // 小尺寸（列表 20–28pt）只保留剪影，五官会糊成噪点。
-        if s >= 30 {
-            feature.setFill()
-            UIBezierPath(ovalIn: rect(0.432, 0.505, 0.030, 0.030)).fill()
-            UIBezierPath(ovalIn: rect(0.538, 0.505, 0.030, 0.030)).fill()
-
-            let nose = UIBezierPath()
-            nose.move(to: point(0.500, 0.532))
-            nose.addLine(to: point(0.492, 0.566))
-            nose.lineCapStyle = .round
-            nose.lineWidth = max(1, 0.012 * s)
-            skinShade.setStroke()
-            nose.stroke()
-
-            UIColor(red: 0.55, green: 0.31, blue: 0.27, alpha: 0.85).setFill()
-            UIBezierPath(roundedRect: rect(0.466, 0.596, 0.068, 0.016),
-                         cornerRadius: 0.008 * s).fill()
-        }
-
-        ctx.restoreGState()
+        UIColor(red: 0.70, green: 0.70, blue: 0.68, alpha: 1).setFill()
+        UIBezierPath(
+            ovalIn: CGRect(x: side * 0.34, y: side * 0.20, width: side * 0.32, height: side * 0.32)
+        ).fill()
+        UIBezierPath(
+            roundedRect: CGRect(x: side * 0.21, y: side * 0.58, width: side * 0.58, height: side * 0.30),
+            cornerRadius: side * 0.15
+        ).fill()
     }
 }
 
@@ -428,22 +353,110 @@ struct RiderAvatarView: View {
     }
 }
 
-private extension UIColor {
-    func mixed(with other: UIColor, amount: CGFloat) -> UIColor {
-        let t = min(max(amount, 0), 1)
-        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
-        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
-        getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
-        other.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
-        return UIColor(red: r1 + (r2 - r1) * t,
-                       green: g1 + (g2 - g1) * t,
-                       blue: b1 + (b2 - b1) * t,
-                       alpha: a1 + (a2 - a1) * t)
+/// 预设头像选择器：5 列网格，17 张一次展示完。
+/// 选中态只保留黑色描边与对号，不额外显示「已选」文字。
+struct PresetAvatarPicker: View {
+    let selection: RiderAvatarStyle
+    var avatarSize: CGFloat = 52
+    var spacing: CGFloat = 10
+    let onSelect: (RiderAvatarStyle) -> Void
+
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: spacing), count: 5)
     }
 
-    func darkened(_ factor: CGFloat) -> UIColor {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        getRed(&r, green: &g, blue: &b, alpha: &a)
-        return UIColor(red: r * factor, green: g * factor, blue: b * factor, alpha: a)
+    var body: some View {
+        LazyVGrid(columns: columns, spacing: spacing + 2) {
+            ForEach(RiderAvatarStyle.allCases) { style in
+                let isSelected = selection == style
+                Button {
+                    Haptics.selection()
+                    onSelect(style)
+                } label: {
+                    ZStack(alignment: .bottomTrailing) {
+                        RiderPortraitView(style: style, size: avatarSize)
+                            .overlay {
+                                Circle()
+                                    .stroke(
+                                        isSelected ? Color.black : Color.black.opacity(0.06),
+                                        lineWidth: isSelected ? 2 : 0.5
+                                    )
+                                    .padding(isSelected ? -3 : 0)
+                            }
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(Color.white)
+                                .frame(width: 18, height: 18)
+                                .background(Color.black, in: Circle())
+                                .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                                .offset(x: 2, y: 2)
+                        }
+                    }
+                    .frame(width: avatarSize + 6, height: avatarSize + 6)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(SolidPressStyle())
+                .accessibilityLabel(style.accessibilityTitle)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+    }
+}
+
+/// 个人中心更换头像的半屏选择器。点「完成」后才写入并同步，避免滑动浏览时反复请求。
+struct PresetAvatarPickerSheet: View {
+    let current: RiderAvatarStyle
+    let onConfirm: (RiderAvatarStyle) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: RiderAvatarStyle
+
+    init(current: RiderAvatarStyle, onConfirm: @escaping (RiderAvatarStyle) -> Void) {
+        self.current = current
+        self.onConfirm = onConfirm
+        _selected = State(initialValue: current)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("选择头像")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("只提供预设头像，不支持上传照片")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                Spacer(minLength: 12)
+                Button("完成") {
+                    onConfirm(selected)
+                    dismiss()
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 16)
+                .frame(height: 34)
+                .background(Color.black, in: Capsule())
+                .buttonStyle(SolidPressStyle())
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 22)
+            .padding(.bottom, 14)
+
+            ScrollView(showsIndicators: false) {
+                PresetAvatarPicker(selection: selected, avatarSize: 52) { style in
+                    selected = style
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
+            }
+        }
+        .background(Color.white)
+        .presentationDetents([.height(390)])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(Radius.sheet)
     }
 }

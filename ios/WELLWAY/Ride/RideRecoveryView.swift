@@ -326,7 +326,6 @@ struct DebugRideRecoveryLoader: View {
             endName: "四明山国家森林公园",
             distanceM: 62_400,
             elevationM: 1_180,
-            difficulty: "进阶",
             durationMin: 95,
             mapUrl: nil,
             coverImageUrl: nil,

@@ -350,14 +350,14 @@ private enum GalleryCategory: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var icon: String {
+    var symbolName: String? {
         switch self {
         case .actions: return "hand.tap"
         case .inputs: return "slider.horizontal.3"
         case .data: return "chart.bar.xaxis"
         case .feedback: return "bell.badge"
         case .elements: return "rectangle.stack"
-        case .navigation: return "arrow.triangle.turn.up.right.diamond"
+        case .navigation: return nil
         case .tables: return "tablecells"
         }
     }
@@ -398,7 +398,7 @@ private struct GalleryCatalogEntry: Identifiable {
     let id: String
     let title: String
     let subtitle: String
-    let icon: String
+    let icon: String?
     let category: GalleryCategory?
 
     var isLocked: Bool { category == nil }
@@ -417,49 +417,49 @@ struct ComponentGalleryView: View {
             id: "actions",
             title: "操作",
             subtitle: "按钮、图标按钮与主次行动层级",
-            icon: GalleryCategory.actions.icon,
+            icon: GalleryCategory.actions.symbolName,
             category: .actions
         ),
         GalleryCatalogEntry(
             id: "inputs",
             title: "输入与控制",
             subtitle: "搜索、分段、Chip、选择与展开控件",
-            icon: GalleryCategory.inputs.icon,
+            icon: GalleryCategory.inputs.symbolName,
             category: .inputs
         ),
         GalleryCatalogEntry(
             id: "data",
             title: "数据展示",
             subtitle: "进度、状态、指标与地图定位点",
-            icon: GalleryCategory.data.icon,
+            icon: GalleryCategory.data.symbolName,
             category: .data
         ),
         GalleryCatalogEntry(
             id: "feedback",
             title: "反馈与状态",
             subtitle: "Banner、Snackbar、Dialog 与失败重试",
-            icon: GalleryCategory.feedback.icon,
+            icon: GalleryCategory.feedback.symbolName,
             category: .feedback
         ),
         GalleryCatalogEntry(
             id: "elements",
             title: "界面元素",
             subtitle: "卡片、列表、空态、Sheet 与全屏模态",
-            icon: GalleryCategory.elements.icon,
+            icon: GalleryCategory.elements.symbolName,
             category: .elements
         ),
         GalleryCatalogEntry(
             id: "navigation",
             title: "导航",
             subtitle: "层级跳转、返回手势与覆盖式流程",
-            icon: GalleryCategory.navigation.icon,
+            icon: GalleryCategory.navigation.symbolName,
             category: .navigation
         ),
         GalleryCatalogEntry(
             id: "tables",
             title: "数据与表格",
             subtitle: "紧凑表头、行数据与对齐规则",
-            icon: GalleryCategory.tables.icon,
+            icon: GalleryCategory.tables.symbolName,
             category: .tables
         )
     ]
@@ -513,13 +513,23 @@ struct ComponentGalleryView: View {
     }
 }
 
+@ViewBuilder
+private func galleryIcon(_ symbolName: String?, size: CGFloat, weight: Font.Weight = .semibold) -> some View {
+    if let symbolName = symbolName {
+        Image(systemName: symbolName)
+            .font(.system(size: size, weight: weight))
+    } else {
+        WellwayNavArrow()
+            .frame(width: size + 1, height: size)
+    }
+}
+
 private struct GalleryCatalogRow: View {
     let entry: GalleryCatalogEntry
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: entry.icon)
-                .font(.system(size: 18, weight: .medium))
+            galleryIcon(entry.icon, size: 18, weight: .medium)
                 .foregroundStyle(entry.isLocked ? Theme.textTertiary : Theme.textPrimary)
                 .frame(width: 44, height: 44)
                 .background(entry.isLocked ? Theme.bandBackground : Theme.lightField)
@@ -613,8 +623,7 @@ private struct GalleryCategoryTabs: View {
                         withAnimation(Motion.chip) { selection = category }
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: category.icon)
-                                .font(.system(size: 11, weight: .semibold))
+                            galleryIcon(category.symbolName, size: 11)
                             Text(category.rawValue)
                                 .font(.system(size: 13, weight: .semibold))
                         }

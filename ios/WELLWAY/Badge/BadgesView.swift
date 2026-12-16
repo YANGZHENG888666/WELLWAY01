@@ -601,7 +601,7 @@ final class BadgesStore {
         do {
             let loaded: [Route] = try await client
                 .from("routes")
-                .select("id, name, start_name, end_name, distance_m, elevation_m, difficulty, duration_min, map_url, cover_image_url, province, city")
+                .select("id, name, start_name, end_name, distance_m, elevation_m, duration_min, map_url, cover_image_url, province, city")
                 .eq("is_active", value: true)
                 .execute()
                 .value
@@ -737,9 +737,9 @@ final class BadgesStore {
     /// 调试用(-badgesample)：注入已获得/未获得混合徽章，不访问网络
     func applyDebugSample() {
         let sampleRoutes = [
-            Route(id: 1, name: "洱海环湖线", startName: "大理古城", endName: "双廊", distanceM: 42_000, elevationM: 560, difficulty: "简单", durationMin: 180, mapUrl: nil, coverImageUrl: nil, province: "云南", city: "大理"),
-            Route(id: 2, name: "西山盘山线", startName: "高峣", endName: "猫猫箐", distanceM: 28_000, elevationM: 780, difficulty: "中等", durationMin: 120, mapUrl: nil, coverImageUrl: nil, province: "云南", city: "昆明"),
-            Route(id: 3, name: "滨海通勤线", startName: "湿地公园", endName: "渔人码头", distanceM: 18_000, elevationM: 90, difficulty: "简单", durationMin: 60, mapUrl: nil, coverImageUrl: nil, province: "福建", city: "厦门")
+            Route(id: 1, name: "洱海环湖线", startName: "大理古城", endName: "双廊", distanceM: 42_000, elevationM: 560, durationMin: 180, mapUrl: nil, coverImageUrl: nil, province: "云南", city: "大理"),
+            Route(id: 2, name: "西山盘山线", startName: "高峣", endName: "猫猫箐", distanceM: 28_000, elevationM: 780, durationMin: 120, mapUrl: nil, coverImageUrl: nil, province: "云南", city: "昆明"),
+            Route(id: 3, name: "滨海通勤线", startName: "湿地公园", endName: "渔人码头", distanceM: 18_000, elevationM: 90, durationMin: 60, mapUrl: nil, coverImageUrl: nil, province: "福建", city: "厦门")
         ]
         routesById = Dictionary(uniqueKeysWithValues: sampleRoutes.map { ($0.id, $0) })
 
